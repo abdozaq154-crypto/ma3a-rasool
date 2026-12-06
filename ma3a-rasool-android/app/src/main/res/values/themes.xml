@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Ma3aRasool" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/olive_deep</item>
+        <item name="android:navigationBarColor">@color/olive_deep</item>
+        <item name="android:windowBackground">@color/olive_deep</item>
+    </style>
+</resources>

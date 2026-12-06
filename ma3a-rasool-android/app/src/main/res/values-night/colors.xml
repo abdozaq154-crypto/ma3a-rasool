@@ -1,0 +1,6 @@
+<resources>
+    <color name="notif_clock_title">#F5F8F6</color>
+    <color name="notif_clock_sub">#C2CFC7</color>
+    <color name="notif_clock_big_title">#E0C165</color>
+    <color name="notif_clock_big_time">#FFFFFFFF</color>
+</resources>

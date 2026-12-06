@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">مع الرسول ﷺ</string>
+    <string name="widget_description">شريط العدّاد السريع للصلاة القادمة</string>
+    <string name="widget_prayer_countdown_desc">شريط زجاجي يعرض الوقت المتبقي للأذان القادم</string>
+    <string name="widget_table_description">جدول مواقيت الصلاة الخمس</string>
+    <string name="widget_prayer_table_desc">جدول زجاجي أنيق لمواقيت الصلوات اليومية مع العدّاد</string>
+    <string name="widget_date_description">التقويم الهجري والميلادي</string>
+    <string name="widget_date_prayer_desc">بطاقة زجاجية للتقويم الهجري والميلادي واليوم</string>
+    <string name="widget_progress_description">شريط التقدم بين الصلاتين</string>
+    <string name="widget_prayer_progress_desc">بطاقة زجاجية تعرض الصلاة السابقة والقادمة وشريط التقدم بينهما</string>
+    <string name="widget_occasions_description">المناسبات الإسلامية</string>
+    <string name="widget_occasions_desc">الأيام المتبقية على رمضان وعيد الفطر وعيد الأضحى</string>
+    <string name="widget_clock_description">الساعة والصلاة القادمة</string>
+    <string name="widget_clock_prayer_desc">ساعة تناظرية ورقمية زجاجية مع موعد الصلاة القادمة</string>
+    <string name="widget_dhikr_description">الأذكار المتجددة</string>
+    <string name="widget_dhikr_desc">بطاقة زجاجية للأذكار اليومية تتبدل بضغطة واحدة</string>
+</resources>

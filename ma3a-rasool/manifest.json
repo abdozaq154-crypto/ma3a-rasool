@@ -1,0 +1,22 @@
+{
+  "id": "./",
+  "name": "مع الرسول ﷺ",
+  "short_name": "مع الرسول",
+  "description": "رفيق يومي للذكر ومواقيت الصلاة والسيرة النبوية على خُطى النبي ﷺ.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f4ee",
+  "theme_color": "#f7f4ee",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

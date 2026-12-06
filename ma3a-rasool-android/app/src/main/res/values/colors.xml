@@ -1,0 +1,11 @@
+<resources>
+    <color name="olive_deep">#1F3329</color>
+    <color name="launcher_bg">#1B2D1F</color>
+    <color name="olive_primary">#365743</color>
+    <color name="gold_accent">#C2A34C</color>
+    <color name="sand_bg">#FAF7F1</color>
+    <color name="notif_clock_title">#1A241E</color>
+    <color name="notif_clock_sub">#4E5E54</color>
+    <color name="notif_clock_big_title">#9B7B22</color>
+    <color name="notif_clock_big_time">#1A241E</color>
+</resources>

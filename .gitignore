@@ -1,0 +1,34 @@
+# Secrets & Signing Keys (NEVER commit)
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
+local.properties
+.env
+.env.*
+
+# Build & IDE artifacts
+build/
+**/build/
+.gradle/
+**/.gradle/
+.idea/
+**/.idea/
+.vscode/
+**/.vscode/
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex
+.DS_Store
+Thumbs.db
+
+# Generated Android WebView assets (auto-synced from ma3a-rasool/ on Gradle preBuild)
+ma3a-rasool-android/app/src/main/assets/www/
+
+# Optional large offline media packs (bundled in official GitHub Release APKs)
+ma3a-rasool/assets/books/
+ma3a-rasool/assets/adhans/
+ma3a-rasool/assets/quran/p*.woff2
