@@ -19,6 +19,7 @@
 
 ## الروابط والإصدار الرسمي (`v1.1.0`)
 
+- **التحميل الرسمي من Google Play:** https://play.google.com/store/apps/details?id=com.ma3arasool.app
 - **صفحة التحميل والمعلومات (GitHub Pages):** https://abdozaq154-crypto.github.io/ma3a-rasool/
 - **التحميل المباشر (`APK`):** https://github.com/abdozaq154-crypto/ma3a-rasool/releases/latest/download/ma3a-rasool-v1.1.0.apk
 - **سياسة الخصوصية (Privacy Policy):** https://abdozaq154-crypto.github.io/ma3a-rasool/privacy.html
