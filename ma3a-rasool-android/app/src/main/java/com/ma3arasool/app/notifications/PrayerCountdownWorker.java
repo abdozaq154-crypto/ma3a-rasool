@@ -18,6 +18,7 @@ public class PrayerCountdownWorker extends Worker {
         NotificationHelper.postPrayerLockscreenCountdown(app);
         NotificationScheduler.scheduleNextAdhanAlarm(app);
         NotificationScheduler.scheduleNextPrePrayerAlarm(app);
+        NotificationScheduler.scheduleNextIqamaAlarm(app);
         return Result.success();
     }
 }

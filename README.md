@@ -1,30 +1,30 @@
 # مع الرسول ﷺ — Ma'a Rasool
 
 **اسمه كفعله · لنكون مع الرسول ﷺ كل يوم**  
-*A free, offline-first, privacy-respecting Arabic RTL Islamic companion app for Android (`com.ma3arasool.app`) and the web (PWA) — zero ads, zero trackers, zero user accounts.*
+*A free, offline-first, privacy-respecting Arabic RTL Islamic companion app for Android (`com.ma3arasool.app`) and the web (PWA) — zero user accounts, 100% on-device worship data, and ad-free Quran, Prayer, Adhkar & Seerah screens.*
 
 ---
 
 ## نظرة عامة / Overview
 
-تطبيق **«مع الرسول ﷺ»** مصمم ليكون صحبة يومية هادئة وموثوقة بدون إعلانات أو تتبع أو اشتراكات، ويجمع بين واجهة ويب تقدمية (PWA) وتكامل أصلي متكامل لنظام أندرويد (Java / AndroidX):
+تطبيق **«مع الرسول ﷺ»** مصمم ليكون صحبة يومية هادئة وموثوقة بدون حسابات أو اشتراكات، ويجمع بين واجهة ويب تقدمية (PWA) وتكامل أصلي متكامل لنظام أندرويد (Java / AndroidX):
 
 - **المصحف الشريف (Quran Reader):** مصحف المدينة المنورة بـ 15 سطرًا أوفلاين بالكامل (604 صفحات) مع إطار سور مزخرف، تقليب سلس بالسحب، الوضع الليلي والعاجي، وتكبير الخط بوضع قراءة متكامل مع حفظ تلقائي لموضع القراءة.
-- **مواقيت الصلاة والأذان (Prayer Times & Native Adhan Engine):** حساب محلي دقيق للمواقيت على الجهاز عبر [`adhan-js`](https://github.com/batoulapps/adhan-js) بدون مغادرة الإحداثيات للجهاز، مع محرك تشغيل أذان أصلي في الخلفية (`AdhanPlaybackService` & `AdhanPcmPlayer`) متوافق مع المكالمات والوضع الصامت، ووقت الشروق، والثلث الأخير من الليل، وتنبيه قبل كل صلاة.
+- **مواقيت الصلاة والأذان وتنبيهات الإقامة (Prayer, Adhan & Iqama Alerts):** حساب محلي دقيق للمواقيت والإقامة على الجهاز عبر [`adhan-js`](https://github.com/batoulapps/adhan-js) بدون مغادرة الإحداثيات للجهاز، مع محرك تشغيل أذان وإقامة أصلي في الخلفية (`AdhanPlaybackService` & `IqamaAlarmReceiver`) و20 مقطعًا صوتيًا متنوعًا للتذكير قبل الإقامة بـ 5 دقائق لإدراك صلاة الجماعة.
 - **7 ودجيت زجاجية قابلة للتخصيص (7 Glassmorphic Android Widgets):** التقويم الهجري والميلادي، جدول المواقيت، شريط التقدم، المناسبات الإسلامية، الساعة، العدّاد التنازلي، والأذكار اليومية — للشاشة الرئيسية وإشعار شاشة القفل المستمر.
 - **كلامه وسيرته ﷺ (Hadith & Seerah Library):** 123 حديثًا صحيحًا موثّقًا من الصحيحين مع بحث فوري، وسلاسل السيرة، وقارئ PDF محلي مدمج (Mozilla PDF.js) لحفظ الكتب المضافة وآخر صفحة وعلامات القراءة.
 - **الأذكار والدعاء ويومياتي (Adhkar, Duas & Daily Journal):** أذكار الصباح والمساء والنوم وما بعد الصلاة من حصن المسلم، و43 دعاءً قرآنيًا، وسبحة رقمية، ومتابعة يومية للصلوات والورد.
 
 ---
 
-## الروابط والإصدار الرسمي (`v1.1.0`)
+## الروابط والإصدار الرسمي (`v1.3.0`)
 
 - **التحميل الرسمي من Google Play:** https://play.google.com/store/apps/details?id=com.ma3arasool.app
 - **صفحة التحميل والمعلومات (GitHub Pages):** https://abdozaq154-crypto.github.io/ma3a-rasool/
-- **التحميل المباشر (`APK`):** https://github.com/abdozaq154-crypto/ma3a-rasool/releases/latest/download/ma3a-rasool-v1.1.0.apk
+- **التحميل المباشر (`APK`):** https://github.com/abdozaq154-crypto/ma3a-rasool/releases/latest/download/ma3a-rasool-v1.3.0.apk
 - **سياسة الخصوصية (Privacy Policy):** https://abdozaq154-crypto.github.io/ma3a-rasool/privacy.html
-- **حجم ملف `APK` (`v1.1.0`):** `173.04 MB` (`181,442,211` بايت)
-- **بصمة التحقق `SHA-256`:** `d4a9177be46d561d8d6722b13a6de018befb983f81a59612f45d08bd43dae7cd`
+- **حجم ملف `APK` (`v1.3.0`):** `179.57 MB` (`188,296,402` بايت)
+- **بصمة التحقق `SHA-256`:** `de4c55691d50ca61c628a7f8a2eb86235eb9bf93aa665940e9c94be83b318790`
 
 ---
 
@@ -92,8 +92,8 @@ To keep this Git repository lightweight and license-clean, large optional binary
 
 ## الخصوصية / Privacy
 
-- **Zero accounts, zero analytics, zero ads, zero third-party tracking.**
-- All prayer coordinates, bookmarks, imported PDFs, and daily journal entries remain 100% on-device.
+- **Zero user accounts; all prayer GPS coordinates, bookmarks, imported PDFs, and daily journal entries remain 100% on-device.**
+- Non-personalized, family-safe (`MAX_AD_CONTENT_RATING_G`, `npa=1`, `AD_ID` permission removed) bottom banner ads appear only on general screens (never on Quran, Prayer, Adhkar, or Seerah). Optional one-time support is processed directly via Google Play Billing. See [privacy.html](./privacy.html).
 
 ---
 

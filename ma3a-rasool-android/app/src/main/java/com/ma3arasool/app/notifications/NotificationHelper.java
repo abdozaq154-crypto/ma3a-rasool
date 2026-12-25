@@ -28,11 +28,13 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -46,6 +48,8 @@ public final class NotificationHelper {
     public static final String KEY_NEXT_PRAYER_JSON = "next_prayer_json";
     public static final String KEY_LAST_ADHAN_MS = "last_adhan_ms";
     public static final String KEY_LAST_PRE_PRAYER_MS = "last_pre_prayer_ms";
+    public static final String KEY_LAST_IQAMA_MS = "last_iqama_ms";
+    public static final String KEY_IQAMA_ROTATION_JSON = "iqama_rotation_json";
     public static final String KEY_WIDGET_THEME = "widget_theme";
     public static final String KEY_WIDGET_DHIKR_INDEX = "widget_dhikr_index";
     public static final String DEFAULT_ADHAN_ASSET = "www/assets/beautiful-adhan.ogg";
@@ -58,6 +62,7 @@ public final class NotificationHelper {
     public static final String CHANNEL_PRAYER = "ma3a_rasool_prayer_countdown_v3";
     public static final String CHANNEL_ADHAN = "ma3a_rasool_adhan_alarm";
     public static final String CHANNEL_PRE_PRAYER = "ma3a_rasool_pre_prayer";
+    public static final String CHANNEL_IQAMA = "ma3a_rasool_iqama_alarm";
 
     private static final int ID_DAILY_HADITH = 1001;
     private static final int ID_SEERAH_NUDGE = 1002;
@@ -65,12 +70,17 @@ public final class NotificationHelper {
     public static final int ID_ADHAN_PLAYING = 1004;
     public static final int ID_ADHAN_NOTICE = 1005;
     public static final int ID_PRE_PRAYER = 1006;
+    public static final int ID_IQAMA_PLAYING = 1007;
+    public static final int ID_IQAMA_NOTICE = 1008;
 
     private static final int MAX_STATE_JSON_LEN = 65536;
     private static final int MAX_PRAYER_JSON_LEN = 65536;
     private static final Pattern TIME_PATTERN = Pattern.compile("^\\s*(\\d{1,2}):(\\d{2})\\s*$");
     private static final Pattern ADHAN_ASSET_PATTERN = Pattern.compile(
             "^www/assets/(beautiful-adhan\\.ogg|adhans/[a-z0-9-]+\\.(mp3|ogg|m4a|wav))$"
+    );
+    private static final Pattern IQAMA_ASSET_PATTERN = Pattern.compile(
+            "^www/assets/iqama/[A-Za-z0-9_/-]+\\.(?i)(mp3|ogg|m4a|wav)$"
     );
     private static final Set<String> ALLOWED_PRAYER_LABELS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء", "الثلث الأخير"
@@ -81,11 +91,22 @@ public final class NotificationHelper {
     private static final Set<String> ALLOWED_WIDGET_THEMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "emerald", "navy", "royal", "ivory", "transparent_light", "transparent_dark"
     )));
-
     private NotificationHelper() {}
 
     public static SharedPreferences prefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    static boolean postIfAllowed(Context context, int id, Notification notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return false;
+        try {
+            NotificationManagerCompat.from(context).notify(id, notification);
+            return true;
+        } catch (SecurityException revoked) {
+            return false;
+        }
     }
 
     public static boolean hasNotificationPermission(Context context) {
@@ -173,11 +194,22 @@ public final class NotificationHelper {
         prePrayer.enableVibration(true);
         prePrayer.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
 
+        NotificationChannel iqama = new NotificationChannel(
+                CHANNEL_IQAMA,
+                "تنبيه إقامة الصلاة",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        iqama.setDescription("تنبيه صوتي متنوع عند انتهاء وقت إقامة الصلاة");
+        iqama.setSound(null, null);
+        iqama.enableVibration(true);
+        iqama.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+
         nm.createNotificationChannel(hadith);
         nm.createNotificationChannel(seerah);
         nm.createNotificationChannel(prayer);
         nm.createNotificationChannel(adhan);
         nm.createNotificationChannel(prePrayer);
+        nm.createNotificationChannel(iqama);
     }
 
     public static JSONObject readState(Context context) {
@@ -202,6 +234,42 @@ public final class NotificationHelper {
             candidate = "www/" + candidate;
         }
         return ADHAN_ASSET_PATTERN.matcher(candidate).matches() ? candidate : DEFAULT_ADHAN_ASSET;
+    }
+
+    public static String sanitizeIqamaAssetPath(String raw) {
+        if (raw == null) return "";
+        String candidate = raw.trim().replace('\\', '/');
+        while (candidate.startsWith("./")) candidate = candidate.substring(2);
+        while (candidate.startsWith("/")) candidate = candidate.substring(1);
+        if (!candidate.startsWith("www/")) {
+            candidate = "www/" + candidate;
+        }
+        if (candidate.contains("..")) return "";
+        return IQAMA_ASSET_PATTERN.matcher(candidate).matches() ? candidate : "";
+    }
+
+    public static int getIqamaOffsetMinutes(String label) {
+        if (label == null) return 0;
+        switch (label.trim()) {
+            case "الفجر": return 20;
+            case "الظهر": return 10;
+            case "العصر": return 10;
+            case "المغرب": return 5;
+            case "العشاء": return 10;
+            default: return 0;
+        }
+    }
+
+    public static String prayerKeyForLabel(String label) {
+        if (label == null) return "";
+        switch (label.trim()) {
+            case "الفجر": return "fajr";
+            case "الظهر": return "dhuhr";
+            case "العصر": return "asr";
+            case "المغرب": return "maghrib";
+            case "العشاء": return "isha";
+            default: return "";
+        }
     }
 
     public static String cleanDisplayText(String raw, int maxLen) {
@@ -348,7 +416,7 @@ public final class NotificationHelper {
 
             JSONArray inList = in.optJSONArray("upcoming");
             if (inList != null) {
-                int cap = Math.min(inList.length(), 120);
+                int cap = Math.min(inList.length(), 220);
                 for (int i = 0; i < cap; i++) {
                     JSONObject item = inList.optJSONObject(i);
                     if (item == null) continue;
@@ -457,10 +525,16 @@ public final class NotificationHelper {
     }
 
     public static JSONObject resolveNextPrayer(Context context, boolean adhanOnly) {
+        return resolveNextPrayer(context, adhanOnly, System.currentTimeMillis());
+    }
+
+    public static JSONObject resolveNextPrayer(Context context, boolean adhanOnly, long minTimeExclusiveMs) {
         JSONObject prayer = readPrayerSnapshot(context);
         if (prayer == null) return null;
         try {
             long now = System.currentTimeMillis();
+            long threshold = Math.max(now, minTimeExclusiveMs);
+            long lastPlayedMs = adhanOnly ? prefs(context).getLong(KEY_LAST_ADHAN_MS, 0L) : 0L;
             JSONArray upcoming = prayer.optJSONArray("upcoming");
             if (upcoming != null) {
                 for (int i = 0; i < upcoming.length(); i++) {
@@ -468,8 +542,9 @@ public final class NotificationHelper {
                     if (item == null) continue;
                     String candLabel = cleanDisplayText(item.optString("label", ""), 32);
                     long candMs = item.optLong("timeMs", 0L);
-                    if (!ALLOWED_PRAYER_LABELS.contains(candLabel) || candMs <= now) continue;
+                    if (!ALLOWED_PRAYER_LABELS.contains(candLabel) || candMs <= threshold) continue;
                     if (adhanOnly && !ADHAN_PRAYER_LABELS.contains(candLabel)) continue;
+                    if (adhanOnly && lastPlayedMs > 0L && Math.abs(candMs - lastPlayedMs) < 60_000L) continue;
                     if (!adhanOnly && "الثلث الأخير".equals(candLabel)) continue;
                     JSONObject found = new JSONObject();
                     found.put("label", candLabel);
@@ -480,8 +555,9 @@ public final class NotificationHelper {
             }
             String fallbackLabel = cleanDisplayText(prayer.optString("label", ""), 32);
             long fallbackMs = prayer.optLong("timeMs", 0L);
-            if (ALLOWED_PRAYER_LABELS.contains(fallbackLabel) && fallbackMs > now
+            if (ALLOWED_PRAYER_LABELS.contains(fallbackLabel) && fallbackMs > threshold
                     && (!adhanOnly || ADHAN_PRAYER_LABELS.contains(fallbackLabel))
+                    && (!adhanOnly || lastPlayedMs <= 0L || Math.abs(fallbackMs - lastPlayedMs) >= 60_000L)
                     && (adhanOnly || !"الثلث الأخير".equals(fallbackLabel))) {
                 JSONObject found = new JSONObject();
                 found.put("label", fallbackLabel);
@@ -558,6 +634,160 @@ public final class NotificationHelper {
         return best;
     }
 
+    /**
+     * Resolves the earliest upcoming Iqama time from both todaySchedule (handles active post-Adhan windows)
+     * and the 30-day upcoming queue.
+     */
+    public static JSONObject resolveNextIqamaAlert(Context context, long minTriggerExclusiveMs) {
+        JSONObject prayer = readPrayerSnapshot(context);
+        if (prayer == null) return null;
+
+        long now = System.currentTimeMillis();
+        long threshold = Math.max(now + 2_000L, minTriggerExclusiveMs);
+        long lastIqamaMs = prefs(context).getLong(KEY_LAST_IQAMA_MS, 0L);
+
+        long bestIqamaMs = Long.MAX_VALUE;
+        String bestLabel = "";
+
+        JSONArray[] sources = new JSONArray[] {
+                prayer.optJSONArray("todaySchedule"),
+                prayer.optJSONArray("upcoming")
+        };
+        for (JSONArray arr : sources) {
+            if (arr == null) continue;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String label = cleanDisplayText(item.optString("label", ""), 32);
+                int offsetMin = getIqamaOffsetMinutes(label);
+                if (offsetMin <= 0) continue;
+                long adhanMs = item.optLong("timeMs", 0L);
+                if (adhanMs <= 0L) continue;
+                long iqamaMs = adhanMs + (offsetMin * 60_000L);
+                if (iqamaMs <= threshold) continue;
+                if (lastIqamaMs > 0L && Math.abs(iqamaMs - lastIqamaMs) < 60_000L) continue;
+                if (iqamaMs < bestIqamaMs) {
+                    bestIqamaMs = iqamaMs;
+                    bestLabel = label;
+                }
+            }
+        }
+
+        if (bestLabel.isEmpty() || bestIqamaMs == Long.MAX_VALUE) return null;
+        try {
+            DateFormat fmt = DateFormat.getTimeInstance(DateFormat.SHORT, new Locale("ar", "EG"));
+            JSONObject out = new JSONObject();
+            out.put("label", bestLabel);
+            // Display actual mosque Iqama time (+5m after the 5-minute early warning trigger).
+            out.put("timeText", fmt.format(new Date(bestIqamaMs + 5 * 60_000L)));
+            out.put("iqamaMs", bestIqamaMs);
+            return out;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static List<String> listIqamaAssetsInDir(Context context, String dirPath) {
+        List<String> files = new ArrayList<>();
+        try {
+            String[] entries = context.getAssets().list(dirPath);
+            if (entries == null) return files;
+            for (String name : entries) {
+                String path = sanitizeIqamaAssetPath(dirPath + "/" + name);
+                if (!path.isEmpty()) files.add(path);
+            }
+            Collections.sort(files);
+        } catch (Exception ignored) {}
+        return files;
+    }
+
+    /** Picks the next non-repeating clip from a pool and mutates poolState in place (queue + last). */
+    static String pickNextFromPool(List<String> poolFiles, JSONObject poolState) {
+        if (poolFiles == null || poolFiles.isEmpty()) return "";
+        Set<String> validSet = new HashSet<>(poolFiles);
+        List<String> queue = new ArrayList<>();
+        JSONArray savedQueue = poolState.optJSONArray("queue");
+        if (savedQueue != null) {
+            for (int i = 0; i < savedQueue.length(); i++) {
+                String path = savedQueue.optString(i, "");
+                if (validSet.contains(path) && !queue.contains(path)) queue.add(path);
+            }
+        }
+        String last = poolState.optString("last", "");
+        if (queue.isEmpty()) {
+            queue.addAll(poolFiles);
+            Collections.shuffle(queue);
+            if (queue.size() > 1 && queue.get(0).equals(last)) {
+                Collections.swap(queue, 0, queue.size() - 1);
+            }
+        }
+        String chosen = queue.remove(0);
+        try {
+            JSONArray nextQueue = new JSONArray();
+            for (String p : queue) nextQueue.put(p);
+            poolState.put("queue", nextQueue);
+            poolState.put("last", chosen);
+        } catch (Exception ignored) {}
+        return chosen;
+    }
+
+    /**
+     * Rotates Iqama audio clips without repeating until the full pool cycle completes.
+     * Checks prayer-specific folder first (e.g. www/assets/iqama/fajr), then www/assets/iqama/general,
+     * then www/assets/iqama root. Returns "" if no clips are bundled yet.
+     */
+    public static synchronized String pickNextIqamaAssetPath(Context context, String prayerLabel) {
+        String key = prayerKeyForLabel(prayerLabel);
+        String poolId = "";
+        List<String> files = Collections.emptyList();
+
+        if (!key.isEmpty()) {
+            files = listIqamaAssetsInDir(context, "www/assets/iqama/" + key);
+            if (!files.isEmpty()) poolId = key;
+        }
+        if (files.isEmpty()) {
+            files = listIqamaAssetsInDir(context, "www/assets/iqama/general");
+            if (!files.isEmpty()) poolId = "general";
+        }
+        if (files.isEmpty()) {
+            files = listIqamaAssetsInDir(context, "www/assets/iqama");
+            if (!files.isEmpty()) poolId = "root";
+        }
+        if (files.isEmpty()) return "";
+
+        JSONObject allState;
+        try {
+            allState = new JSONObject(prefs(context).getString(KEY_IQAMA_ROTATION_JSON, "{}"));
+        } catch (Exception ignored) {
+            allState = new JSONObject();
+        }
+        JSONObject poolState = allState.optJSONObject(poolId);
+        if (poolState == null) poolState = new JSONObject();
+
+        String chosen = pickNextFromPool(files, poolState);
+        try {
+            allState.put(poolId, poolState);
+            prefs(context).edit().putString(KEY_IQAMA_ROTATION_JSON, allState.toString()).commit();
+        } catch (Exception ignored) {}
+        return chosen;
+    }
+
+    public static void postIqamaNoticeNotification(Context context, String label, String timeText) {
+        if (!hasNotificationPermission(context)) return;
+        ensureChannels(context);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_PRE_PRAYER)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(BRAND_COLOR)
+                .setContentTitle("باقي ٥ دقائق على الإقامة")
+                .setContentText("أدرك صلاة الجماعة")
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(launchIntent(context, "prayer", 110));
+        postIfAllowed(context, ID_IQAMA_NOTICE, builder.build());
+    }
+
     public static void postPrePrayerNotification(Context context, String label, String timeText, int minutesBefore, String kind) {
         if (!hasNotificationPermission(context)) return;
         ensureChannels(context);
@@ -593,7 +823,7 @@ public final class NotificationHelper {
                 .setContentIntent(launchIntent(context, "prayer", 109));
 
         try {
-            NotificationManagerCompat.from(context).notify(ID_PRE_PRAYER, builder.build());
+            postIfAllowed(context, ID_PRE_PRAYER, builder.build());
         } catch (Exception ignored) {}
     }
 
@@ -633,7 +863,7 @@ public final class NotificationHelper {
                 .setContentIntent(launchIntent(context, "home", 101));
 
         try {
-            NotificationManagerCompat.from(context).notify(ID_DAILY_HADITH, builder.build());
+            if (!postIfAllowed(context, ID_DAILY_HADITH, builder.build())) return;
             state.put("lastHadithNotifiedDate", todayKey);
             saveState(context, state);
         } catch (Exception ignored) {}
@@ -727,7 +957,7 @@ public final class NotificationHelper {
                 .setContentIntent(launchIntent(context, "library", 102));
 
         try {
-            NotificationManagerCompat.from(context).notify(ID_SEERAH_NUDGE, builder.build());
+            if (!postIfAllowed(context, ID_SEERAH_NUDGE, builder.build())) return;
             JSONArray nextQueue = new JSONArray();
             for (Integer idx : queue) nextQueue.put(idx);
             state.put("nudgeQueue", nextQueue);
@@ -839,7 +1069,7 @@ public final class NotificationHelper {
                     .setDeleteIntent(dismissPi)
                     .setContentIntent(launchIntent(context, "prayer", 103));
 
-            NotificationManagerCompat.from(context).notify(ID_PRAYER_LOCKSCREEN, builder.build());
+            if (!postIfAllowed(context, ID_PRAYER_LOCKSCREEN, builder.build())) return;
             NotificationScheduler.schedulePrayerRefreshAlarm(context, targetMs + 1500L);
         } catch (Exception ignored) {}
     }

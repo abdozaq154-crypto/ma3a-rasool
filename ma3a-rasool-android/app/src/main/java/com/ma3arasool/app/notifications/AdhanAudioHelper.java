@@ -82,6 +82,8 @@ public final class AdhanAudioHelper {
 
     public static String normalizeAssetPath(String rawPath) {
         if (rawPath == null) return NotificationHelper.DEFAULT_ADHAN_ASSET;
+        String iqama = NotificationHelper.sanitizeIqamaAssetPath(rawPath);
+        if (!iqama.isEmpty()) return iqama;
         String clean = NotificationHelper.sanitizeAdhanAssetPath(rawPath).trim();
         return clean.isEmpty() ? NotificationHelper.DEFAULT_ADHAN_ASSET : clean;
     }
@@ -137,6 +139,7 @@ public final class AdhanAudioHelper {
         try {
             return context.getAssets().openFd(normalized);
         } catch (Exception primary) {
+            if (normalized.startsWith("www/assets/iqama/")) return null;
             try {
                 return context.getAssets().openFd(NotificationHelper.DEFAULT_ADHAN_ASSET);
             } catch (Exception fallback) {

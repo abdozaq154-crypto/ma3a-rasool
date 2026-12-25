@@ -45,7 +45,9 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
 import androidx.core.location.LocationManagerCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -90,6 +92,7 @@ public class MainActivity extends AppCompatActivity {
             "home", "quran", "prayer", "library", "wird", "journal", "profile"
     )));
 
+    private FrameLayout rootContainer;
     private WebView webView;
     private WebViewAssetLoader assetLoader;
     private JavaScriptReplyProxy bridgeReplyProxy;
@@ -103,6 +106,11 @@ public class MainActivity extends AppCompatActivity {
     private final ExecutorService bgExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService notifExecutor = Executors.newSingleThreadExecutor();
     private NativeAdhanPreviewPlayer adhanPreviewPlayer;
+    private com.ma3arasool.app.billing.PlaySupportBillingManager supportBillingManager;
+    private final Runnable coalescedUiRefreshRunnable = () -> {
+        if (isDestroyed() || notifExecutor.isShutdown()) return;
+        notifExecutor.execute(() -> NotificationHelper.postPrayerLockscreenCountdown(getApplicationContext()));
+    };
     private static final Pattern RANGE_PATTERN = Pattern.compile("bytes=(\\d*)-(\\d*)");
 
     private final ActivityResultLauncher<String> notifPermissionLauncher =
@@ -162,8 +170,23 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setVolumeControlStream(com.ma3arasool.app.notifications.AdhanPlaybackService.getActiveVolumeStream());
 
         NotificationHelper.ensureChannels(this);
+        supportBillingManager = new com.ma3arasool.app.billing.PlaySupportBillingManager(this, msg -> {
+            try {
+                if (bridgeReplyProxy != null && webView != null && isTrustedAppWebViewUrl(webView.getUrl())) {
+                    postBridgeMessage(msg);
+                } else {
+                    String type = msg.optString("type", "");
+                    if ("billingProducts".equals(type)) {
+                        evaluateTrustedJs("window.__onAndroidBillingProducts && window.__onAndroidBillingProducts(" + msg + ");");
+                    } else if ("billingResult".equals(type)) {
+                        evaluateTrustedJs("window.__onAndroidBillingResult && window.__onAndroidBillingResult(" + msg + ");");
+                    }
+                }
+            } catch (Exception ignored) {}
+        });
         adhanPreviewPlayer = new NativeAdhanPreviewPlayer(this, (assetPath, playing, muted, currentMs, durationMs, error) -> {
             try {
                 JSONObject msg = new JSONObject();
@@ -190,9 +213,32 @@ public class MainActivity extends AppCompatActivity {
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
+        boolean initialNight = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        rootContainer = new FrameLayout(this);
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#1F3329"));
-        setContentView(webView);
+        rootContainer.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(rootContainer);
+        applySystemBarTheme(initialNight);
+
+        // Apply safe-area padding cleanly for Android 15/16+ enforced Edge-to-Edge and soft keyboard (IME).
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer, (view, windowInsets) -> {
+            if (fullscreenView != null) {
+                view.setPadding(0, 0, 0, 0);
+                return windowInsets;
+            }
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(rootContainer);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -396,10 +442,44 @@ public class MainActivity extends AppCompatActivity {
             controller.show(WindowInsetsCompat.Type.systemBars());
         }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        if (rootContainer != null) {
+            ViewCompat.requestApplyInsets(rootContainer);
+        }
         if (fullscreenCallback != null) {
             try { fullscreenCallback.onCustomViewHidden(); } catch (Exception ignored) {}
             fullscreenCallback = null;
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemBarTheme(boolean dark) {
+        int pageColor = Color.parseColor(dark ? "#161513" : "#F7F4EE");
+        int navColor = Color.parseColor(dark ? "#1C1A18" : "#FDFBF7");
+        if (rootContainer != null) {
+            rootContainer.setBackgroundColor(pageColor);
+        }
+        if (webView != null) {
+            webView.setBackgroundColor(pageColor);
+        }
+        try {
+            getWindow().setStatusBarColor(pageColor);
+            getWindow().setNavigationBarColor(navColor);
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(!dark);
+                controller.setAppearanceLightNavigationBars(!dark);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void scheduleCoalescedWidgetsAndLockscreenRefresh() {
+        // A background notification sync can finish after onDestroy cleared the queue.
+        // Serialize scheduling and shutdown on the main thread.
+        mainHandler.post(() -> {
+            if (isDestroyed() || notifExecutor.isShutdown()) return;
+            mainHandler.removeCallbacks(coalescedUiRefreshRunnable);
+            mainHandler.postDelayed(coalescedUiRefreshRunnable, 380L);
+        });
     }
 
     private WebResourceResponse maybeServeRangeAsset(WebResourceRequest request) {
@@ -586,13 +666,26 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        int key = event.getKeyCode();
+        if (key == android.view.KeyEvent.KEYCODE_VOLUME_DOWN || key == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
+            // The service can start or finish while this Activity stays in the foreground.
+            int stream = com.ma3arasool.app.notifications.AdhanPlaybackService.getActiveVolumeStream();
+            if (getVolumeControlStream() != stream) setVolumeControlStream(stream);
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        setVolumeControlStream(com.ma3arasool.app.notifications.AdhanPlaybackService.getActiveVolumeStream());
+        if (supportBillingManager != null) {
+            supportBillingManager.onResume();
+        }
         sendPermissionsState();
-        notifExecutor.execute(() -> {
-            NotificationScheduler.rescheduleAll(MainActivity.this);
-            NotificationHelper.updateAllAppWidgets(MainActivity.this);
-        });
+        notifExecutor.execute(() -> NotificationScheduler.rescheduleAll(MainActivity.this));
+        scheduleCoalescedWidgetsAndLockscreenRefresh();
     }
 
     @Override
@@ -637,7 +730,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void postBridgeMessage(JSONObject payload) {
-        if (payload == null) return;
+        if (payload == null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
         if (bridgeReplyProxy != null && webView != null && isTrustedAppWebViewUrl(webView.getUrl())) {
             try {
                 bridgeReplyProxy.postMessage(payload.toString());
@@ -762,6 +855,10 @@ public class MainActivity extends AppCompatActivity {
         if (adhanPreviewPlayer != null) {
             adhanPreviewPlayer.destroy();
             adhanPreviewPlayer = null;
+        }
+        if (supportBillingManager != null) {
+            supportBillingManager.destroy();
+            supportBillingManager = null;
         }
         bridgeReplyProxy = null;
         if (pendingFileCallback != null) {
@@ -944,6 +1041,7 @@ public class MainActivity extends AppCompatActivity {
             boolean isMainFrame,
             JavaScriptReplyProxy replyProxy
     ) {
+        if (isDestroyed() || notifExecutor.isShutdown()) return;
         if (!isMainFrame || sourceOrigin == null || !ALLOWED_APP_ORIGIN.equalsIgnoreCase(sourceOrigin.toString())) {
             return;
         }
@@ -970,6 +1068,12 @@ public class MainActivity extends AppCompatActivity {
             case "hello":
                 sendPermissionsState();
                 break;
+
+            case "setSystemTheme": {
+                final boolean dark = "dark".equalsIgnoreCase(req.optString("theme", "dark"));
+                runOnUiThread(() -> applySystemBarTheme(dark));
+                break;
+            }
 
             case "requestNativeLocation": {
                 boolean allowPrompt = req.optBoolean("allowPrompt", false);
@@ -1103,10 +1207,16 @@ public class MainActivity extends AppCompatActivity {
                 final String stateJson = req.optString("stateJson", "");
                 if (!stateJson.isEmpty()) {
                     notifExecutor.execute(() -> {
+                        String prevRaw = NotificationHelper.prefs(MainActivity.this)
+                                .getString(NotificationHelper.KEY_STATE_JSON, "");
                         JSONObject sanitized = NotificationHelper.sanitizeStateJson(MainActivity.this, stateJson);
+                        String nextRaw = sanitized.toString();
+                        if (nextRaw.equals(prevRaw)) {
+                            return;
+                        }
                         NotificationHelper.saveState(MainActivity.this, sanitized);
                         NotificationScheduler.rescheduleAll(MainActivity.this);
-                        NotificationHelper.postPrayerLockscreenCountdown(MainActivity.this);
+                        scheduleCoalescedWidgetsAndLockscreenRefresh();
                     });
                 }
                 break;
@@ -1116,13 +1226,19 @@ public class MainActivity extends AppCompatActivity {
                 final String prayerJson = req.optString("prayerJson", "");
                 notifExecutor.execute(() -> {
                     String sanitized = NotificationHelper.sanitizeNextPrayerJson(prayerJson);
+                    String prevRaw = NotificationHelper.prefs(MainActivity.this)
+                            .getString(NotificationHelper.KEY_NEXT_PRAYER_JSON, "");
+                    if (sanitized.equals(prevRaw)) {
+                        return;
+                    }
                     NotificationHelper.prefs(MainActivity.this)
                             .edit()
                             .putString(NotificationHelper.KEY_NEXT_PRAYER_JSON, sanitized)
                             .commit();
                     NotificationScheduler.scheduleNextAdhanAlarm(MainActivity.this);
                     NotificationScheduler.scheduleNextPrePrayerAlarm(MainActivity.this);
-                    NotificationHelper.postPrayerLockscreenCountdown(MainActivity.this);
+                    NotificationScheduler.scheduleNextIqamaAlarm(MainActivity.this);
+                    scheduleCoalescedWidgetsAndLockscreenRefresh();
                 });
                 break;
             }
@@ -1146,6 +1262,26 @@ public class MainActivity extends AppCompatActivity {
             case "openPlayStoreRate": {
                 boolean ok = handleOpenPlayStoreRate();
                 sendActionResult(replyProxy, requestId, ok);
+                break;
+            }
+
+            case "querySupportProducts": {
+                if (supportBillingManager != null) {
+                    supportBillingManager.refreshProducts();
+                }
+                break;
+            }
+
+            case "cancelSupportPreparation": {
+                if (supportBillingManager != null) supportBillingManager.cancelPreparation();
+                break;
+            }
+
+            case "launchSupportPurchase": {
+                final String productId = req.optString("productId", "");
+                if (supportBillingManager != null) {
+                    supportBillingManager.launchSupportPurchase(MainActivity.this, productId);
+                }
                 break;
             }
 
@@ -1204,6 +1340,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void sendActionResult(JavaScriptReplyProxy replyProxy, String requestId, boolean ok) {
         if (replyProxy == null || requestId.isEmpty()) return;
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
         try {
             JSONObject resp = new JSONObject();
             resp.put("type", "actionResult");

@@ -22,6 +22,7 @@ public final class NotificationScheduler {
     private static final int ALARM_PRAYER_REFRESH = 2002;
     private static final int ALARM_ADHAN_PRAYER = 2003;
     private static final int ALARM_PRE_PRAYER = 2004;
+    private static final int ALARM_IQAMA_PRAYER = 2005;
 
     public static final String EXTRA_PRAYER_LABEL = "prayer_label";
     public static final String EXTRA_PRAYER_TIME_TEXT = "prayer_time_text";
@@ -43,6 +44,7 @@ public final class NotificationScheduler {
         scheduleDailyHadithAlarm(context, state);
         scheduleNextAdhanAlarm(context);
         scheduleNextPrePrayerAlarm(context);
+        scheduleNextIqamaAlarm(context);
         scheduleBackgroundWorkers(context, state);
     }
 
@@ -111,7 +113,8 @@ public final class NotificationScheduler {
         boolean adhanOrAlertsOn = state.optBoolean("adhanEnabled", true)
                 || state.optBoolean("prePrayerEnabled", true)
                 || state.optBoolean("sunriseAlertEnabled", false)
-                || state.optBoolean("lastThirdAlertEnabled", false);
+                || state.optBoolean("lastThirdAlertEnabled", false)
+                || NotificationHelper.readPrayerSnapshot(context) != null;
 
         if (lockscreenOn) {
             PeriodicWorkRequest prayerWork = new PeriodicWorkRequest.Builder(PrayerCountdownWorker.class, 15, TimeUnit.MINUTES)
@@ -159,6 +162,10 @@ public final class NotificationScheduler {
     }
 
     public static void scheduleNextAdhanAlarm(Context context) {
+        scheduleNextAdhanAlarmAfter(context, System.currentTimeMillis());
+    }
+
+    public static void scheduleNextAdhanAlarmAfter(Context context, long minTimeExclusiveMs) {
         AlarmManager am = context.getSystemService(AlarmManager.class);
         if (am == null) return;
 
@@ -168,7 +175,7 @@ public final class NotificationScheduler {
             return;
         }
 
-        JSONObject next = NotificationHelper.resolveNextPrayer(context, true);
+        JSONObject next = NotificationHelper.resolveNextPrayer(context, true, minTimeExclusiveMs);
         if (next == null) {
             cancelAdhanAlarm(context);
             return;
@@ -202,7 +209,8 @@ public final class NotificationScheduler {
             }
         } catch (SecurityException ignored) {}
 
-        am.setWindow(AlarmManager.RTC_WAKEUP, triggerAtMs, 10 * 60_000L, pi);
+        // Use setAndAllowWhileIdle instead of setWindow so overnight Doze never defers Fajr until morning.
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
     }
 
     public static void cancelAdhanAlarm(Context context) {
@@ -259,7 +267,7 @@ public final class NotificationScheduler {
             }
         } catch (SecurityException ignored) {}
 
-        am.setWindow(AlarmManager.RTC_WAKEUP, triggerAtMs, 10 * 60_000L, pi);
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
     }
 
     public static void cancelPrePrayerAlarm(Context context) {
@@ -269,6 +277,63 @@ public final class NotificationScheduler {
                 context,
                 ALARM_PRE_PRAYER,
                 new Intent(context, PrePrayerAlarmReceiver.class),
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+        );
+        if (pi != null) am.cancel(pi);
+    }
+
+    public static void scheduleNextIqamaAlarm(Context context) {
+        scheduleNextIqamaAlarmAfter(context, System.currentTimeMillis());
+    }
+
+    public static void scheduleNextIqamaAlarmAfter(Context context, long minTimeExclusiveMs) {
+        AlarmManager am = context.getSystemService(AlarmManager.class);
+        if (am == null) return;
+
+        JSONObject next = NotificationHelper.resolveNextIqamaAlert(context, minTimeExclusiveMs);
+        if (next == null) {
+            cancelIqamaAlarm(context);
+            return;
+        }
+
+        long triggerAtMs = next.optLong("iqamaMs", 0L);
+        String label = next.optString("label", "");
+        String timeText = next.optString("timeText", "");
+        if (triggerAtMs <= System.currentTimeMillis() || label.isEmpty()) {
+            cancelIqamaAlarm(context);
+            return;
+        }
+
+        Intent intent = new Intent(context, IqamaAlarmReceiver.class);
+        intent.putExtra(EXTRA_PRAYER_LABEL, label);
+        intent.putExtra(EXTRA_PRAYER_TIME_TEXT, timeText);
+        intent.putExtra(EXTRA_PRAYER_TIME_MS, triggerAtMs);
+
+        PendingIntent pi = PendingIntent.getBroadcast(
+                context,
+                ALARM_IQAMA_PRAYER,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        try {
+            if (canScheduleExactAlarms(context)) {
+                PendingIntent showIntent = NotificationHelper.launchIntent(context, "prayer", 110);
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(triggerAtMs, showIntent), pi);
+                return;
+            }
+        } catch (SecurityException ignored) {}
+
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
+    }
+
+    public static void cancelIqamaAlarm(Context context) {
+        AlarmManager am = context.getSystemService(AlarmManager.class);
+        if (am == null) return;
+        PendingIntent pi = PendingIntent.getBroadcast(
+                context,
+                ALARM_IQAMA_PRAYER,
+                new Intent(context, IqamaAlarmReceiver.class),
                 PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
         );
         if (pi != null) am.cancel(pi);

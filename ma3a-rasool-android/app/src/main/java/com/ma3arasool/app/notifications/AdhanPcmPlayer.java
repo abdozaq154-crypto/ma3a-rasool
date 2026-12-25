@@ -565,7 +565,10 @@ public final class AdhanPcmPlayer {
         int offset = 0;
         while (offset < count && !released && playing && seekTargetMs < 0L) {
             int written = t.write(buf, offset, count - offset);
-            if (written <= 0) break;
+            if (written < 0) {
+                throw new IllegalStateException("AudioTrack write failed: " + written);
+            }
+            if (written == 0) break;
             offset += written;
         }
     }

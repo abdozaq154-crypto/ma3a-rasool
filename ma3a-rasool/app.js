@@ -92,6 +92,10 @@
             window.__onAndroidNotifPermissionResult?.(Boolean(msg.granted), Boolean(msg.permanentlyDenied));
           } else if (msg.type === "adhanPreviewState") {
             window.__onAndroidAdhanPreviewState?.(msg);
+          } else if (msg.type === "billingProducts") {
+            window.__onAndroidBillingProducts?.(msg);
+          } else if (msg.type === "billingResult") {
+            window.__onAndroidBillingResult?.(msg);
           } else if (msg.type === "actionResult" && msg.requestId) {
             const cb = pendingActions.get(msg.requestId);
             if (cb) {
@@ -133,6 +137,10 @@
       updateNextPrayer: (prayerJson) => send({ action: "updateNextPrayer", prayerJson }),
       shareText: (title, text) => send({ action: "shareText", title, text }),
       openPlayStoreRate: () => sendRequest("openPlayStoreRate"),
+      querySupportProducts: () => send({ action: "querySupportProducts" }),
+      cancelSupportPreparation: () => send({ action: "cancelSupportPreparation" }),
+      launchSupportPurchase: (productId) => send({ action: "launchSupportPurchase", productId }),
+      setSystemTheme: (theme) => send({ action: "setSystemTheme", theme: theme === "dark" ? "dark" : "light" }),
       sendSuggestionEmail: (recipient, subject, body) => sendRequest("sendSuggestionEmail", { recipient, subject, body }),
     };
   })();
@@ -213,6 +221,7 @@
     ["fajr", "الفجر"], ["dhuhr", "الظهر"], ["asr", "العصر"],
     ["maghrib", "المغرب"], ["isha", "العشاء"],
   ];
+  const IQAMA_MINUTES = { fajr: 25, dhuhr: 15, asr: 15, maghrib: 10, isha: 15 };
   const PRAYER_CALCULATION_PROFILES = [
     { method: "Egyptian", madhab: "Shafi", matches: ({ latitude, longitude }) => latitude >= 22 && latitude <= 32.5 && longitude >= 24 && longitude <= 37 },
     { method: "NorthAmerica", madhab: "Shafi", matches: ({ latitude, longitude }) => latitude >= 15 && latitude <= 72 && longitude >= -170 && longitude <= -50 },
@@ -426,6 +435,8 @@
   let DHIKR_CATEGORIES = [];
   let DHIKR_GROUPS = ["الكل"];
   let activeDhikrGroup = "الكل";
+  let dhikrShowAll = false;
+  const DHIKR_PREVIEW = 6; // 3 rows of tiles before "show all"
   let dhikrSessionCounts = {};
   let SEERAH_SERIES = [
     { id: "alaa-hamed", teacher: "م. علاء حامد", playlistId: "PLa4RNTLB5f-tnV8iZmeAmsWhRjv0lCpLb", playlistUrl: "https://www.youtube.com/playlist?list=PLa4RNTLB5f-tnV8iZmeAmsWhRjv0lCpLb", description: "سلسلة السيرة النبوية كاملةً (٥٠ حلقة).", episodes: [] },
@@ -508,6 +519,7 @@
   let prayerTimesDateKey = null;
   let adhanPollTimer;
   let prayerAdvanceTimer;
+  let yesterdayIshaSnapshot = null;
   let nextPrayerSnapshot = null;
   let prayerLocation = null;
   let data = readStore();
@@ -1059,7 +1071,7 @@
           source: item.source,
         })),
       }));
-      const preferredOrder = ["تسبيح وأذكار عامة", "يومي", "الصلاة", "البيت واليوم", "السفر", "الكرب والشفاء", "أدب وذكر جامع", "مناسبات متنوعة"];
+      const preferredOrder = ["يومي", "تسبيح وأذكار عامة", "الصلاة", "البيت واليوم", "السفر", "الكرب والشفاء", "أدب وذكر جامع", "مناسبات متنوعة"];
       const present = new Set(DHIKR_CATEGORIES.map((c) => c.group));
       DHIKR_GROUPS = ["الكل", ...preferredOrder.filter((g) => present.has(g)), ...[...present].filter((g) => !preferredOrder.includes(g))];
       renderDhikrGroupFilters();
@@ -1387,9 +1399,9 @@
     results.hidden = !cleanQuery;
     if (!cleanQuery) {
       const filtered = activeDhikrGroup === "الكل"
-        ? DHIKR_CATEGORIES
+        ? [...DHIKR_CATEGORIES].sort((a, b) => DHIKR_GROUPS.indexOf(a.group) - DHIKR_GROUPS.indexOf(b.group))
         : DHIKR_CATEGORIES.filter((cat) => cat.group === activeDhikrGroup);
-      filtered.forEach((category) => {
+      (dhikrShowAll ? filtered : filtered.slice(0, DHIKR_PREVIEW)).forEach((category) => {
         const visual = dhikrCategoryVisual(category);
         const tile = document.createElement("button");
         tile.type = "button";
@@ -1411,6 +1423,15 @@
         tile.append(icon, copy);
         categories.append(tile);
       });
+      if (filtered.length > DHIKR_PREVIEW) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "dhikr-more-toggle";
+        more.dataset.dhikrMore = "";
+        more.setAttribute("aria-expanded", String(dhikrShowAll));
+        more.textContent = dhikrShowAll ? "عرض أقل ⌃" : `عرض كل الأذكار (${formatNumber(filtered.length)}) ⌄`;
+        categories.append(more);
+      }
       return;
     }
 
@@ -1972,7 +1993,10 @@
   function renderHomePrayerUnavailable(message = "") {
     window.clearTimeout(prayerAdvanceTimer);
     nextPrayerSnapshot = null;
+    yesterdayIshaSnapshot = null;
     upcomingPrayersSnapshot = [];
+    const titleEl = document.querySelector("#home-title");
+    if (titleEl) titleEl.textContent = "الصلاة القادمة";
     document.querySelector("#home-next-prayer").textContent = "مواقيت مدينتك";
     document.querySelector("#home-prayer-time").textContent = message || "حدّد موقعك أو اختر مدينة لحساب المواقيت";
     document.querySelector("#home-prayer-countdown").textContent = "—";
@@ -2004,12 +2028,57 @@
     }
   }
 
+  function getActiveIqamaWindow(nowMs = Date.now()) {
+    const check = (key, label, adhan) => {
+      const mins = IQAMA_MINUTES[key] || 0;
+      if (!adhan || !mins) return null;
+      const startMs = adhan.getTime();
+      const endMs = startMs + mins * 60000;
+      if (nowMs >= startMs && nowMs < endMs) {
+        return { key, label, adhanTime: adhan, iqamaTime: new Date(endMs), offsetMin: mins };
+      }
+      return null;
+    };
+    if (prayerTimesToday) {
+      for (const [key, label] of SCHEDULED_PRAYERS) {
+        const hit = check(key, label, prayerTimesToday[key]);
+        if (hit) return hit;
+      }
+    }
+    return check("isha", "العشاء", yesterdayIshaSnapshot);
+  }
+
   function updateHomePrayerCountdown() {
     if (!nextPrayerSnapshot) {
       fitHomeCountdownText();
       return;
     }
-    const remaining = Math.max(0, nextPrayerSnapshot.time.getTime() - Date.now());
+    const nowMs = Date.now();
+    const timeFormatter = new Intl.DateTimeFormat("ar-EG", { hour: "numeric", minute: "2-digit" });
+    const titleEl = document.querySelector("#home-title");
+    const activeIqama = getActiveIqamaWindow(nowMs);
+    if (activeIqama) {
+      if (titleEl) titleEl.textContent = "إقامة الصلاة";
+      document.querySelector("#home-next-prayer").textContent = `إقامة ${activeIqama.label}`;
+      document.querySelector("#home-prayer-time").textContent = `الإقامة ${timeFormatter.format(activeIqama.iqamaTime)}`;
+      const remaining = Math.max(0, activeIqama.iqamaTime.getTime() - nowMs);
+      const minutes = Math.ceil(remaining / 60000);
+      if (remaining === 0) {
+        document.querySelector("#home-prayer-countdown").textContent = "الآن";
+        document.querySelector("#home-countdown-unit").textContent = "حان وقت الإقامة";
+      } else {
+        document.querySelector("#home-prayer-countdown").textContent = `${formatNumber(minutes)} دقيقة`;
+        document.querySelector("#home-countdown-unit").textContent = "متبقية على الإقامة";
+      }
+      fitHomeCountdownText();
+      return;
+    }
+    if (titleEl) titleEl.textContent = "الصلاة القادمة";
+    document.querySelector("#home-next-prayer").textContent = nextPrayerSnapshot.label;
+    const dayFormatter = new Intl.DateTimeFormat("ar-EG", { weekday: "long" });
+    const tomorrow = getDateKey(nextPrayerSnapshot.time) !== getDateKey();
+    document.querySelector("#home-prayer-time").textContent = `${timeFormatter.format(nextPrayerSnapshot.time)}${tomorrow ? ` · ${dayFormatter.format(nextPrayerSnapshot.time)}` : ""}`;
+    const remaining = Math.max(0, nextPrayerSnapshot.time.getTime() - nowMs);
     const minutes = Math.ceil(remaining / 60000);
     if (remaining === 0) {
       document.querySelector("#home-prayer-countdown").textContent = "الآن";
@@ -2090,6 +2159,8 @@
       const showBat = nativeBridge.isAvailable() && !nativeBridge.isBatteryOptimizationIgnored();
       batRow.hidden = !showBat;
     }
+    const hint = document.querySelector("#adhan-volume-hint");
+    if (hint) hint.hidden = !nativeBridge.isAvailable();
   }
 
   const WIDGET_SPECS = [
@@ -2563,6 +2634,8 @@
     else renderWidgetGalleryCards();
   }
 
+  let lastSentNativePrayerJson = "";
+
   async function syncLockscreenCountdown() {
     const enabled = Boolean(data.preferences.lockscreenCountdown);
     const toggle = document.querySelector("#lockscreen-countdown-toggle");
@@ -2592,7 +2665,7 @@
         const hijri = formatHijriParts(now);
         const upcoming = (upcomingPrayersSnapshot || [])
           .filter((item) => item?.time && item.time.getTime() > Date.now())
-          .slice(0, 110)
+          .slice(0, 220)
           .map((item) => ({
             label: item.label,
             timeText: timeFormatter.format(item.time),
@@ -2622,7 +2695,11 @@
           todaySchedule,
           upcoming,
         } : {};
-        nativeBridge.updateNextPrayer(JSON.stringify(payload));
+        const serialized = JSON.stringify(payload);
+        if (serialized !== lastSentNativePrayerJson) {
+          lastSentNativePrayerJson = serialized;
+          nativeBridge.updateNextPrayer(serialized);
+        }
       } catch { /* Bridge sync best-effort */ }
       return;
     }
@@ -2658,14 +2735,21 @@
     updateHomePrayerCountdown();
     syncLockscreenCountdown();
     window.clearTimeout(prayerAdvanceTimer);
-    prayerAdvanceTimer = window.setTimeout(() => calculatePrayerTimes(), Math.max(1000, prayer.time.getTime() - Date.now() + 1500));
+    const activeIqama = getActiveIqamaWindow();
+    const nextTransitionMs = activeIqama
+      ? Math.min(activeIqama.iqamaTime.getTime(), prayer.time.getTime())
+      : prayer.time.getTime();
+    prayerAdvanceTimer = window.setTimeout(() => calculatePrayerTimes(), Math.max(1000, nextTransitionMs - Date.now() + 1500));
   }
 
-  function renderPrayerTimes(times, tomorrowFajr, tomorrowTimes = null, multiDayQueue = null, yesterdayMaghrib = null) {
+  function renderPrayerTimes(times, tomorrowFajr, tomorrowTimes = null, multiDayQueue = null, yesterdayMaghrib = null, yesterdayIsha = null) {
     const list = document.querySelector("#prayer-times-list");
     list.replaceChildren();
     const formatter = new Intl.DateTimeFormat("ar-EG", { hour: "numeric", minute: "2-digit" });
     const current = Date.now();
+    yesterdayIshaSnapshot = yesterdayIsha || null;
+    prayerTimesToday = times;
+    const activeIqama = getActiveIqamaWindow(current);
     const upcoming = SCHEDULED_PRAYERS.find(([key]) => times[key].getTime() >= current);
     const nextPrayer = upcoming
       ? { key: upcoming[0], label: upcoming[1], time: times[upcoming[0]] }
@@ -2695,10 +2779,22 @@
       const name = document.createElement("span");
       const time = document.createElement("strong");
       const isSunrise = key === "sunrise";
-      row.className = `prayer-time-row${key === nextPrayer.key ? " next-prayer" : ""}${isSunrise ? " is-sunrise" : ""}`;
+      const highlightedKey = activeIqama ? activeIqama.key : nextPrayer.key;
+      row.className = `prayer-time-row${key === highlightedKey ? " next-prayer" : ""}${isSunrise ? " is-sunrise" : ""}`;
       name.textContent = label;
       time.textContent = formatter.format(times[key]);
-      row.append(name, time);
+      const iqamaMin = IQAMA_MINUTES[key] || 0;
+      if (iqamaMin > 0) {
+        const timesWrap = document.createElement("div");
+        timesWrap.className = "prayer-time-times";
+        const iqamaEl = document.createElement("small");
+        iqamaEl.className = "prayer-iqama-time";
+        iqamaEl.textContent = `الإقامة ${formatter.format(new Date(times[key].getTime() + iqamaMin * 60000))}`;
+        timesWrap.append(time, iqamaEl);
+        row.append(name, timesWrap);
+      } else {
+        row.append(name, time);
+      }
       list.append(row);
     });
 
@@ -2759,9 +2855,9 @@
       yesterday.setDate(yesterday.getDate() - 1);
       const yesterdayTimes = new Adhan.PrayerTimes(coordinates, yesterday, params);
 
-      // Compute 14 full days of prayers + sunrise + last third of night for bulletproof background Adhan & alerts.
+      // Compute 30 full days of prayers + sunrise + last third of night for bulletproof background Adhan & alerts.
       const dayTables = [];
-      for (let offset = 0; offset < 15; offset++) {
+      for (let offset = 0; offset < 31; offset++) {
         const d = new Date();
         d.setDate(d.getDate() + offset);
         dayTables.push(new Adhan.PrayerTimes(coordinates, d, params));
@@ -2773,7 +2869,7 @@
       if (earlyNight && earlyNight.lastThirdStart.getTime() > nowMs) {
         multiDayQueue.push({ key: "lastThird", label: "الثلث الأخير", time: earlyNight.lastThirdStart });
       }
-      for (let dIdx = 0; dIdx < 14; dIdx++) {
+      for (let dIdx = 0; dIdx < 30; dIdx++) {
         const dt = dayTables[dIdx];
         PRAYER_TIMES.forEach(([key, label]) => {
           const t = dt[key];
@@ -2789,7 +2885,7 @@
       }
       multiDayQueue.sort((a, b) => a.time.getTime() - b.time.getTime());
 
-      renderPrayerTimes(dayTables[0], dayTables[1].fajr, dayTables[1], multiDayQueue, yesterdayTimes.maghrib);
+      renderPrayerTimes(dayTables[0], dayTables[1].fajr, dayTables[1], multiDayQueue, yesterdayTimes.maghrib, yesterdayTimes.isha);
     } catch {
       list.innerHTML = '<p class="empty-state">تعذّر تحميل أداة الحساب. تحقق من اتصال الإنترنت ثم اضغط تحديث.</p>';
       renderHomePrayerUnavailable("تعذّر حساب المواقيت. تحقق من الاتصال ثم حدّثها.");
@@ -5457,6 +5553,9 @@
   function applyTheme(theme, persist = false) {
     const dark = theme === "dark";
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (nativeBridge.isAvailable()) {
+      nativeBridge.setSystemTheme(dark ? "dark" : "light");
+    }
     syncMushafChromeState();
     const nextLabel = dark ? "فعّل الوضع الفاتح" : "فعّل الوضع الداكن";
     const icon = dark
@@ -6147,7 +6246,16 @@
     const dhikrGroupBtn = event.target.closest("[data-dhikr-group]");
     if (dhikrGroupBtn) {
       activeDhikrGroup = dhikrGroupBtn.dataset.dhikrGroup || "الكل";
+      dhikrShowAll = false;
       renderDhikrCatalog(document.querySelector("#dhikr-search").value);
+      return;
+    }
+
+    if (event.target.closest("[data-dhikr-more]")) {
+      dhikrShowAll = !dhikrShowAll;
+      renderDhikrCatalog(document.querySelector("#dhikr-search").value);
+      // After collapsing, keep the user at the toggle instead of deep inside the next section.
+      if (!dhikrShowAll) document.querySelector("[data-dhikr-more]")?.scrollIntoView({ block: "center" });
       return;
     }
 
@@ -6612,21 +6720,112 @@
     }
   });
 
-  const SUPPORT_TIERS = [
-    { id: "tier-50", amount: "٥٠ ج.م.", note: "سهم خير شهري" },
-    { id: "tier-100", amount: "١٠٠ ج.م.", note: "مساهمة طيبة" },
-    { id: "tier-250", amount: "٢٥٠ ج.م.", note: "دعم تطوير مستمر" },
-    { id: "tier-500", amount: "٥٠٠ ج.م.", note: "رعاية محتوى نافع" },
-    { id: "tier-1000", amount: "١٬٠٠٠ ج.م.", note: "مساهمة كريمة" },
-    { id: "tier-2000", amount: "٢٬٠٠٠ ج.م.", note: "وقف تطوير ونشر" },
+  const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.ma3arasool.app";
+  const SUPPORT_PRODUCTS = [
+    "support_tier_50", "support_tier_100", "support_tier_250",
+    "support_tier_500", "support_tier_1000", "support_tier_2000",
   ];
-  let selectedSupportTierId = "tier-250";
+  const supportPrices = new Map();
+  let selectedProduct = "";
+  let checkoutProduct = "";
+  let supportTimer;
+  const supportMessages = {
+    purchased: "تم دعم التطبيق بنجاح عبر Google Play. جزاك الله خيرًا.",
+    pending: "الدفع معلّق لدى Google Play. انتظر التأكيد ولا تكرّر الدفع.",
+    processing: "جارٍ تأكيد المساهمة مع Google Play. لا تكرّر الدفع.",
+    retrying_owned: "لديك عملية سابقة قيد المراجعة. لا تكرّر الدفع.",
+    canceled: "أُلغيت العملية. لم يتم الدفع.",
+    price_changed: "تغيّر السعر. راجع المبلغ الجديد قبل المتابعة.",
+    product_not_configured: "مبالغ الدعم غير متاحة حاليًا في متجر Google Play.",
+    network_error: "تعذّر الاتصال بالمتجر. تحقّق من الإنترنت وحاول مرة أخرى.",
+    billing_unavailable: "الدفع غير متاح على هذا الجهاز حاليًا. تأكّد من تسجيل الدخول إلى Google Play.",
+    error: "تعذّر إتمام العملية. راجع حالة الطلب في Google Play.",
+  };
+
+  function paintSupport(message, loading = false) {
+    const grid = document.querySelector("#support-amounts-grid");
+    const next = document.querySelector("#support-continue-btn");
+    if (!grid || !next) return;
+    const busy = Boolean(checkoutProduct);
+    grid.replaceChildren();
+    for (const id of SUPPORT_PRODUCTS) {
+      if (!supportPrices.has(id)) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.supportTier = id;
+      button.className = "support-tier-btn";
+      button.textContent = supportPrices.get(id);
+      button.setAttribute("aria-pressed", String(id === selectedProduct));
+      button.disabled = busy;
+      grid.append(button);
+    }
+    document.querySelector("#support-tier-note").textContent = message;
+    next.disabled = busy || loading || (supportPrices.size > 0 && !selectedProduct);
+    if (loading) next.textContent = "جارٍ تحميل الأسعار…";
+    else if (busy) next.textContent = "جارٍ فتح Google Play…";
+    else if (!supportPrices.size) next.textContent = "إعادة المحاولة";
+    else next.textContent = selectedProduct
+      ? `المتابعة عبر Google Play · ${supportPrices.get(selectedProduct)}`
+      : "المتابعة عبر Google Play";
+  }
+
+  function loadSupportPrices() {
+    window.clearTimeout(supportTimer);
+    selectedProduct = "";
+    supportPrices.clear();
+    paintSupport("نطلب الأسعار بعملتك من Google Play.", true);
+    if (!nativeBridge.querySupportProducts()) {
+      paintSupport(supportMessages.billing_unavailable);
+      return;
+    }
+    supportTimer = window.setTimeout(() => {
+      nativeBridge.cancelSupportPreparation();
+      paintSupport(supportMessages.network_error);
+    }, 15000);
+  }
+
+  window.__onAndroidBillingProducts = (msg) => {
+    window.clearTimeout(supportTimer);
+    supportPrices.clear();
+    if (msg?.ready && Array.isArray(msg.products)) {
+      for (const product of msg.products) {
+        if (SUPPORT_PRODUCTS.includes(product?.productId) && typeof product.formattedPrice === "string"
+            && product.formattedPrice.trim()) {
+          supportPrices.set(product.productId, product.formattedPrice);
+        }
+      }
+    }
+    if (!supportPrices.has(selectedProduct)) selectedProduct = "";
+    paintSupport(supportPrices.size
+      ? (checkoutProduct ? "راجع المبلغ في نافذة Google Play قبل تأكيد الدفع." : "اختر المبلغ المناسب لك.")
+      : supportMessages[msg?.error] || supportMessages.product_not_configured);
+  };
+
+  window.__onAndroidBillingResult = (msg) => {
+    const status = msg?.status;
+    const message = supportMessages[status] || supportMessages.error;
+    if (status === "purchased") showToast(message);
+    if (checkoutProduct && msg?.productId && checkoutProduct !== msg.productId) return;
+    window.clearTimeout(supportTimer);
+    checkoutProduct = "";
+    if (status !== "canceled") selectedProduct = "";
+    if (["processing", "pending", "retrying_owned"].includes(status)) {
+      supportPrices.delete(msg?.productId);
+    }
+    paintSupport(message);
+  };
+
   let selectedStarRating = Number(data.preferences.userRating || 5);
   let selectedSuggestionKind = "اقتراح ميزة جديدة";
 
   function closeInfoSheet() {
     const backdrop = document.querySelector("#info-sheet-backdrop");
     if (!backdrop || backdrop.hidden) return;
+    if (backdrop.querySelector("#support-continue-btn")) {
+      window.clearTimeout(supportTimer);
+      nativeBridge.cancelSupportPreparation();
+      checkoutProduct = "";
+    }
     backdrop.hidden = true;
     document.body.style.overflow = "";
   }
@@ -6657,52 +6856,51 @@
 
     if (kind === "support") {
       titleEl.textContent = "دعم التطبيق";
+      const android = nativeBridge.isAvailable();
       bodyEl.innerHTML = `
         <div class="info-hero">
           <img class="info-hero-logo" src="./assets/app-icon-192.png" alt="" />
-          <h4>ساعدنا في نشر الخير ودعم التطبيق</h4>
-          <p>دعمك الكريم يعيننا على استمرار تطوير «مع الرسول ﷺ» وإضافة المزيد من الدروس والمميزات النافعة مجانًا وبدون إعلانات مزعجة، ليبقى رفيقًا هادئًا للذكر والقرآن والسيرة. جزاك الله خيرًا عن كل حرف وذكر تتلوه.</p>
+          <h4>ساهم في تطوير «مع الرسول ﷺ»</h4>
+          <p>دعمك اختياري ويساعدنا على تطوير التطبيق وإضافة محتوى نافع جديد، مع بقاء جميع مزايا التطبيق مجانية بالكامل للجميع.</p>
         </div>
+        ${android ? `
         <div class="info-panel">
-          <h5>اختر مبلغ المساهمة المناسب لك</h5>
-          <div class="support-amounts-grid" id="support-amounts-grid">
-            ${SUPPORT_TIERS.map((tier) => `<button type="button" class="support-tier-btn${tier.id === selectedSupportTierId ? " is-active" : ""}" data-support-tier="${tier.id}">${tier.amount}</button>`).join("")}
-          </div>
-          <p class="support-note" id="support-tier-note">${SUPPORT_TIERS.find((t) => t.id === selectedSupportTierId)?.note || ""}</p>
+          <h5>مساهمة لمرة واحدة</h5>
+          <div class="support-amounts-grid" id="support-amounts-grid" role="group" aria-label="مبلغ الدعم"></div>
+          <p class="support-note" id="support-tier-note" role="status" aria-live="polite"></p>
         </div>
-        <button class="button button-olive" type="button" id="support-continue-btn">المتابعة عبر Google Play</button>
-        <button class="button button-outline" type="button" id="support-email-btn">تواصل معنا بخصوص الدعم (${SUPPORT_EMAIL})</button>
-        <p class="support-note">شكرًا لكونك شريكًا في الخير وداعمًا دائمًا لنشر العلم والذكر الطيب.</p>
+        <button class="button button-olive" type="button" id="support-continue-btn" disabled>جارٍ تحميل الأسعار…</button>
+        <p class="support-note">يتم الدفع عبر Google Play مرة واحدة فقط، بدون اشتراك أو تجديد تلقائي.</p>`
+        : `<p class="support-note">الدعم متاح من داخل تطبيق أندرويد.</p>
+          <a class="button button-olive" href="${PLAY_STORE_URL}" target="_blank" rel="noopener">عرض التطبيق على Google Play</a>`}
+        <button class="button button-outline" type="button" id="support-email-btn">استفسار عن الدعم</button>
       `;
-      bodyEl.querySelector("#support-amounts-grid")?.addEventListener("click", (e) => {
-        const btn = e.target.closest("[data-support-tier]");
-        if (!btn) return;
-        selectedSupportTierId = btn.dataset.supportTier;
-        bodyEl.querySelectorAll("[data-support-tier]").forEach((el) => {
-          el.classList.toggle("is-active", el.dataset.supportTier === selectedSupportTierId);
-        });
-        const tierObj = SUPPORT_TIERS.find((t) => t.id === selectedSupportTierId);
-        const noteEl = bodyEl.querySelector("#support-tier-note");
-        if (noteEl && tierObj) noteEl.textContent = tierObj.note;
+      bodyEl.querySelector("#support-amounts-grid")?.addEventListener("click", (event) => {
+        const id = event.target.closest("[data-support-tier]")?.dataset.supportTier;
+        if (checkoutProduct || !supportPrices.has(id)) return;
+        selectedProduct = id;
+        paintSupport("راجع المبلغ في نافذة Google Play قبل تأكيد الدفع.");
+        bodyEl.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
       });
       bodyEl.querySelector("#support-continue-btn")?.addEventListener("click", () => {
-        const tierObj = SUPPORT_TIERS.find((t) => t.id === selectedSupportTierId) || SUPPORT_TIERS[2];
-        const statusMsg = `الدفع المباشر عبر Google Play Billing يتفعّل فور إتمام نشر التطبيق وربطه على Google Play Console (المبلغ المختار: ${tierObj.amount}). يمكنك التواصل معنا مباشرة عبر الزر بالأسفل إن رغبت الآن.`;
-        const noteEl = bodyEl.querySelector("#support-tier-note");
-        if (noteEl) noteEl.textContent = statusMsg;
-        showToast(`جزاك الله خيرًا — اختير مبلغ ${tierObj.amount}`);
+        if (checkoutProduct) return;
+        if (!supportPrices.size) return loadSupportPrices();
+        if (!supportPrices.has(selectedProduct)) return;
+        checkoutProduct = selectedProduct;
+        paintSupport("جارٍ مراجعة السعر مع Google Play…");
+        if (!nativeBridge.launchSupportPurchase(selectedProduct)) {
+          window.__onAndroidBillingResult({ status: "billing_unavailable" });
+        }
       });
       bodyEl.querySelector("#support-email-btn")?.addEventListener("click", async () => {
-        const tierObj = SUPPORT_TIERS.find((t) => t.id === selectedSupportTierId) || SUPPORT_TIERS[2];
-        const subject = `دعم تطبيق مع الرسول ﷺ (${tierObj.amount})`;
-        const body = `السلام عليكم، أرغب في المساهمة في دعم وتطوير تطبيق «مع الرسول ﷺ» بمبلغ ${tierObj.amount}.`;
+        const subject = "استفسار عن دعم تطبيق مع الرسول ﷺ";
+        const body = "السلام عليكم، لديّ استفسار عن دعم التطبيق عبر Google Play.";
         const sentMail = await nativeBridge.sendSuggestionEmail(SUPPORT_EMAIL, subject, body);
         if (!sentMail) {
           window.open(`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, "_blank", "noopener");
-          try { await navigator.clipboard.writeText(SUPPORT_EMAIL); } catch {}
         }
-        showToast(`تم تجهيز رسالة الدعم إلى ${SUPPORT_EMAIL}`);
       });
+      if (android) loadSupportPrices();
       return;
     }
 
@@ -6760,7 +6958,7 @@
         </div>
         <button class="button button-olive" type="button" id="rate-store-btn">تقييم على Google Play</button>
         <button class="button button-outline" type="button" id="rate-feedback-btn">أو أرسل لنا ملاحظتك مباشرة</button>
-        <p class="support-note">يتفعّل رابط التقييم على المتجر تلقائيًا عند نشر التطبيق على Google Play، ويمكنك مراسلتنا مباشرة في أي وقت.</p>
+        <p class="support-note">التطبيق متاح رسميًا على Google Play — تقييمك الصادق يعيننا على النشر والوصول لغيرك، ويمكنك مراسلتنا في أي وقت.</p>
       `;
       bodyEl.querySelector("#rate-stars-group")?.addEventListener("click", (e) => {
         const starBtn = e.target.closest("[data-star]");
@@ -6846,7 +7044,8 @@
           <ul class="about-features-list">
             <li>تُحفظ صلواتك وأذكارك ويومياتك وعلامة المصحف محليًا على جهازك فقط ولا تُرفع لأي خادم.</li>
             <li>إذن الموقع الجغرافي (GPS) يُستخدم فقط لحساب مواقيت الصلاة على جهازك ولا يتم تتبعه أو مشاركته.</li>
-            <li>التطبيق خالٍ تمامًا من الإعلانات وأدوات التتبع التسويقية.</li>
+            <li>يعرض التطبيق إعلانات بانر غير مخصّصة ومقيّدة بالتصنيف العائلي العام (G) عبر Google AdMob في الشاشات العامة فقط بعيدًا عن المصحف والأذكار والصلاة، بدون استخدام معرّف الإعلانات (AD_ID) أو التتبع التسويقي.</li>
+            <li>عند دعم التطبيق يتولّى Google Play معالجة الدفع. يتحقّق التطبيق من حالة المساهمة ولا يحفظ بيانات بطاقتك.</li>
             <li>للتشغيل داخل السيرة النبوية يتم فتح قوائم YouTube المضمّنة فقط عند اختيارك تشغيل درس.</li>
           </ul>
         </div>
@@ -7780,6 +7979,9 @@
   updateQuranResumeBanner();
   restorePrayerSettings();
   nativeBridge.init();
+  if (nativeBridge.isAvailable()) {
+    nativeBridge.setSystemTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+  }
   initAppSplash();
   window.setInterval(updateHomePrayerCountdown, 15000);
   window.addEventListener("resize", fitHomeCountdownText);

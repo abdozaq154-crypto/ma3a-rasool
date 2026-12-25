@@ -36,22 +36,31 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
                     intent.getStringExtra(NotificationScheduler.EXTRA_PRAYER_TIME_TEXT), 32);
 
             long lastPlayedMs = NotificationHelper.prefs(context).getLong(NotificationHelper.KEY_LAST_ADHAN_MS, 0L);
+            long nextAfterMs = Math.max(System.currentTimeMillis(), prayerTimeMs) + 60_000L;
             if (prayerTimeMs > 0L && Math.abs(prayerTimeMs - lastPlayedMs) < 60_000L) {
+                // Even on duplicate alarm firing, ALWAYS keep the next prayer (e.g., Fajr after Isha) scheduled!
+                NotificationScheduler.scheduleNextAdhanAlarmAfter(context, nextAfterMs);
+                NotificationScheduler.scheduleNextPrePrayerAlarm(context);
+                NotificationScheduler.scheduleNextIqamaAlarm(context);
                 return;
             }
             if (prayerTimeMs > 0L) {
-                NotificationHelper.prefs(context).edit().putLong(NotificationHelper.KEY_LAST_ADHAN_MS, prayerTimeMs).apply();
+                NotificationHelper.prefs(context).edit().putLong(NotificationHelper.KEY_LAST_ADHAN_MS, prayerTimeMs).commit();
             }
 
             Intent serviceIntent = new Intent(context, AdhanPlaybackService.class);
             serviceIntent.setAction(AdhanPlaybackService.ACTION_PLAY_ADHAN);
             serviceIntent.putExtra(NotificationScheduler.EXTRA_PRAYER_LABEL, label);
             serviceIntent.putExtra(NotificationScheduler.EXTRA_PRAYER_TIME_TEXT, timeText);
+            // Keep CPU continuously awake across broadcast -> ForegroundService handoff during overnight Doze.
+            AdhanPlaybackService.acquireHandoffWakeLock(context);
             boolean fgsStarted = false;
             try {
                 ContextCompat.startForegroundService(context, serviceIntent);
                 fgsStarted = true;
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                AdhanPlaybackService.releaseHandoffWakeLock();
+            }
 
             if (!fgsStarted && NotificationHelper.hasNotificationPermission(context)) {
                 // Fallback if OS blocked background FGS (e.g., exact alarm not yet granted on Android 14+)
@@ -72,13 +81,14 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
                             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
                             .setAutoCancel(true)
                             .setContentIntent(NotificationHelper.launchIntent(context, "prayer", 106));
-                    androidx.core.app.NotificationManagerCompat.from(context).notify(NotificationHelper.ID_ADHAN_NOTICE, b.build());
+                    NotificationHelper.postIfAllowed(context, NotificationHelper.ID_ADHAN_NOTICE, b.build());
                 } catch (Exception ignored) {}
             }
 
             NotificationHelper.postPrayerLockscreenCountdown(context);
-            NotificationScheduler.scheduleNextAdhanAlarm(context);
+            NotificationScheduler.scheduleNextAdhanAlarmAfter(context, nextAfterMs);
             NotificationScheduler.scheduleNextPrePrayerAlarm(context);
+            NotificationScheduler.scheduleNextIqamaAlarm(context);
         } finally {
             if (handoffLock != null && handoffLock.isHeld()) {
                 try { handoffLock.release(); } catch (Exception ignored) {}

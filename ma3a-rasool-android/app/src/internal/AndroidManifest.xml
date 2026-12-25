@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".MainActivity">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/qa_shortcuts"/>
+        </activity>
+        <activity android:name=".BannerLab" android:exported="true" android:label="@string/qa_label"
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"/>
+    </application>
+</manifest>

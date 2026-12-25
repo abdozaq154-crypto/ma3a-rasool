@@ -1,4 +1,4 @@
-const CACHE_NAME = "ma3a-rasool-shell-v43";
+const CACHE_NAME = "ma3a-rasool-shell-v50";
 const APP_FILES = [
   "./",
   "./index.html",

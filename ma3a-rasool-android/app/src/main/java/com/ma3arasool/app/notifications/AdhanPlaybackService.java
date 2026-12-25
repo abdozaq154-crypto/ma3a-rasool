@@ -1,18 +1,20 @@
 package com.ma3arasool.app.notifications;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
 import android.media.MediaPlayer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -21,7 +23,6 @@ import android.os.PowerManager;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
-import androidx.core.app.NotificationManagerCompat;
 
 import com.ma3arasool.app.R;
 
@@ -29,75 +30,120 @@ import org.json.JSONObject;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Foreground service playing the selected Adhan audio from bundled assets with clean PCM DSP.
- * - Immediately stops (or never plays audio) during any active cellular/VoIP phone call or audio-focus loss.
- * - Respects phone silent/vibrate mode while keeping playback alive muted, and immediately unmutes
- *   the moment the user exits silent/vibrate mode while Adhan is still running.
+ * - Immediately stops (or never plays audio) during any active cellular/VoIP phone call.
+ * - All prayers use media playback independently of the ringer. Keep Fajr's alarm route for sleep mode.
+ * - Only a drop to zero during this session ends playback. The next prayer is scheduled independently.
+ * - Safeguards against muted (0) stream volume at start without ever fighting manual hardware volume changes.
  */
 public class AdhanPlaybackService extends Service {
     public static final String ACTION_PLAY_ADHAN = "com.ma3arasool.app.action.PLAY_ADHAN";
+    public static final String ACTION_PLAY_IQAMA = "com.ma3arasool.app.action.PLAY_IQAMA";
     public static final String ACTION_STOP_ADHAN = "com.ma3arasool.app.action.STOP_ADHAN";
+    public static final String EXTRA_AUDIO_ASSET_PATH = "audio_asset_path";
 
     private static final long MAX_PLAYBACK_MS = 6 * 60 * 1000L;
-    private static final long WATCHDOG_INTERVAL_MS = 450L;
+    private static final long WATCHDOG_INTERVAL_MS = 100L;
+
+    private static final Object HANDOFF_LOCK_SYNC = new Object();
+    private static PowerManager.WakeLock handoffWakeLock;
+    private static volatile int activeVolumeStream = AudioManager.STREAM_MUSIC;
 
     private AdhanPcmPlayer pcmPlayer;
     private MediaPlayer mediaPlayer;
+    private MediaSession mediaSession;
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
+    private int audioFocusUsage = -1;
     private boolean hasAudioFocus = false;
-    private boolean ringerReceiverRegistered = false;
     private Object modeChangedListener; // AudioManager.OnModeChangedListener on API 31+
 
-    private volatile boolean isCurrentlyMuted = false;
-    private volatile String currentAssetPath = NotificationHelper.DEFAULT_ADHAN_ASSET;
+    private boolean hadPositiveVolume;
+    private volatile int currentAudioUsage = AudioAttributes.USAGE_MEDIA;
+    private volatile int currentAudioStream = AudioManager.STREAM_MUSIC;
     private volatile String currentLabel = "الصلاة";
-    private volatile String currentTimeText = "";
     private volatile String currentAdhanTitle = "";
+    private volatile boolean currentIsIqama = false;
+
+    private int savedVolumeStream = -1;
+    private int savedOriginalVolume = -1;
+    private int autoBoostedVolume = -1;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService playbackExecutor = Executors.newSingleThreadExecutor();
     private final AtomicInteger playGeneration = new AtomicInteger(0);
     private final Runnable timeoutStopRunnable = this::stopAdhanAndFinish;
 
+    public static int getActiveVolumeStream() {
+        return activeVolumeStream;
+    }
+
+    public static void acquireHandoffWakeLock(Context context) {
+        if (context == null) return;
+        synchronized (HANDOFF_LOCK_SYNC) {
+            try {
+                if (handoffWakeLock == null) {
+                    PowerManager pm = context.getApplicationContext().getSystemService(PowerManager.class);
+                    if (pm != null) {
+                        handoffWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ma3arasool:AdhanHandoff");
+                        handoffWakeLock.setReferenceCounted(false);
+                    }
+                }
+                if (handoffWakeLock != null) {
+                    handoffWakeLock.acquire(25_000L);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static void releaseHandoffWakeLock() {
+        synchronized (HANDOFF_LOCK_SYNC) {
+            try {
+                if (handoffWakeLock != null && handoffWakeLock.isHeld()) {
+                    handoffWakeLock.release();
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
     private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS
-                || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            // Phone call, VoIP call, or another exclusive audio owner took focus -> stop Adhan immediately.
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            handler.post(this::stopAdhanAndFinish);
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && isCallActive(audioManager)) {
+            // Only stop on transient focus loss when an actual phone/VoIP call is active,
+            // so brief system/notification chimes at Fajr don't kill the Adhan.
             handler.post(this::stopAdhanAndFinish);
         }
     };
 
-    private final BroadcastReceiver ringerModeReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            if (intent != null && AudioManager.RINGER_MODE_CHANGED_ACTION.equals(intent.getAction())) {
-                handler.post(AdhanPlaybackService.this::syncWithSystemAudioState);
-            }
+    // No key interception or private broadcasts. Read only the stream this session is using,
+    // while the foreground service is playing (including PCM -> MediaPlayer transitions).
+    private int streamVolume() {
+        try {
+            return audioManager == null ? -1 : audioManager.getStreamVolume(currentAudioStream);
+        } catch (RuntimeException unavailable) {
+            return -1;
         }
-    };
+    }
 
     private final Runnable stateWatchdogRunnable = new Runnable() {
         @Override
         public void run() {
-            if (playGeneration.get() <= 0) return;
-            syncWithSystemAudioState();
-            if (isPlaybackAlive()) {
-                handler.postDelayed(this, WATCHDOG_INTERVAL_MS);
+            int volume = streamVolume();
+            if ((hadPositiveVolume && volume == 0) || isCallActive(audioManager)) {
+                stopAdhanAndFinish();
+                return;
             }
+            if (volume > 0) hadPositiveVolume = true;
+            handler.postDelayed(this, WATCHDOG_INTERVAL_MS);
         }
     };
-
-    private boolean isPlaybackAlive() {
-        synchronized (this) {
-            return pcmPlayer != null || mediaPlayer != null;
-        }
-    }
 
     public static boolean isCallActive(AudioManager am) {
         if (am == null) return false;
@@ -115,26 +161,147 @@ public class AdhanPlaybackService extends Service {
         return false;
     }
 
-    private boolean isPhoneSilent() {
-        if (audioManager == null) return false;
+    private boolean isDndBlockingMedia() {
         try {
-            return audioManager.getRingerMode() != AudioManager.RINGER_MODE_NORMAL;
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) return false;
+            int filter = nm.getCurrentInterruptionFilter();
+            return filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                    || filter == NotificationManager.INTERRUPTION_FILTER_ALARMS;
         } catch (Exception ignored) {
             return false;
         }
     }
 
+    private void resolveAudioRouting(String label) {
+        if ("الفجر".equals(label) && isDndBlockingMedia()) {
+            // Alarm playback still follows Android's DND policy.
+            currentAudioUsage = AudioAttributes.USAGE_ALARM;
+            currentAudioStream = AudioManager.STREAM_ALARM;
+        } else {
+            currentAudioUsage = AudioAttributes.USAGE_MEDIA;
+            currentAudioStream = AudioManager.STREAM_MUSIC;
+        }
+        activeVolumeStream = currentAudioStream;
+    }
+
+    private void ensureAudibleFloorIfZero() {
+        if (audioManager == null) return;
+        try {
+            int stream = currentAudioStream;
+            int curVol = audioManager.getStreamVolume(stream);
+            int maxVol = audioManager.getStreamMaxVolume(stream);
+            if (maxVol <= 0 || curVol > 0) return;
+
+            int targetVol;
+            if (stream == AudioManager.STREAM_MUSIC) {
+                int alarmMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+                int alarmCur = audioManager.getStreamVolume(AudioManager.STREAM_ALARM);
+                if (alarmMax > 0 && alarmCur > 0) {
+                    float ratio = Math.max(0.35f, Math.min(0.75f, (float) alarmCur / (float) alarmMax));
+                    targetVol = Math.max(1, Math.round(maxVol * ratio));
+                } else {
+                    targetVol = Math.max(1, Math.round(maxVol * 0.55f));
+                }
+            } else {
+                targetVol = Math.max(1, Math.round(maxVol * 0.45f));
+            }
+
+            audioManager.setStreamVolume(stream, targetVol, 0);
+            savedVolumeStream = stream;
+            savedOriginalVolume = curVol;
+            autoBoostedVolume = targetVol;
+        } catch (Exception ignored) {
+            // Some DND states restrict programmatic stream volume changes; never crash playback.
+        }
+    }
+
+    private void restoreVolumeIfAutoBoosted() {
+        int stream = savedVolumeStream;
+        int orig = savedOriginalVolume;
+        int boosted = autoBoostedVolume;
+        savedVolumeStream = -1;
+        savedOriginalVolume = -1;
+        autoBoostedVolume = -1;
+        if (stream < 0 || orig < 0 || audioManager == null) return;
+        try {
+            // Only restore if the user did NOT manually change volume with hardware keys during Adhan.
+            if (audioManager.getStreamVolume(stream) == boosted) {
+                audioManager.setStreamVolume(stream, orig, 0);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void startMediaSession() {
+        releaseMediaSession();
+        try {
+            MediaSession session = new MediaSession(this, "Ma3aRasoolAdhanSession");
+            session.setPlaybackToLocal(AdhanAudioHelper.buildCleanVoiceAttributes(currentAudioUsage));
+            session.setCallback(new MediaSession.Callback() {
+                @Override
+                public void onStop() {
+                    handler.post(AdhanPlaybackService.this::stopAdhanAndFinish);
+                }
+
+                @Override
+                public void onPause() {
+                    handler.post(AdhanPlaybackService.this::stopAdhanAndFinish);
+                }
+            }, handler);
+
+            String title = currentIsIqama ? ("إقامة صلاة " + currentLabel) : ("أذان " + currentLabel);
+            String artist = currentIsIqama || currentAdhanTitle.isEmpty() ? "مع الرسول ﷺ" : currentAdhanTitle;
+            session.setMetadata(new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                    .build());
+
+            PlaybackState playingState = new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_STOP | PlaybackState.ACTION_PAUSE)
+                    .setState(PlaybackState.STATE_PLAYING, 0L, 1.0f)
+                    .build();
+            session.setPlaybackState(playingState);
+            session.setActive(true);
+            mediaSession = session;
+        } catch (Exception ignored) {
+            mediaSession = null;
+        }
+    }
+
+    private void releaseMediaSession() {
+        MediaSession session = mediaSession;
+        mediaSession = null;
+        if (session == null) return;
+        try {
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_STOPPED, 0L, 0f)
+                    .build());
+        } catch (Exception ignored) {}
+        try {
+            session.setActive(false);
+        } catch (Exception ignored) {}
+        try {
+            session.release();
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP_ADHAN.equals(intent.getAction())) {
+            releaseHandoffWakeLock();
             stopAdhanAndFinish();
             return START_NOT_STICKY;
         }
+
+        // Acquire service WakeLock immediately before releasing receiver handoff lock (zero overnight Doze gap).
+        acquireWakeLock();
+        releaseHandoffWakeLock();
 
         if (audioManager == null) {
             audioManager = getSystemService(AudioManager.class);
         }
 
+        boolean isIqama = intent != null && ACTION_PLAY_IQAMA.equals(intent.getAction());
         String label = NotificationHelper.cleanDisplayText(
                 intent != null ? intent.getStringExtra(NotificationScheduler.EXTRA_PRAYER_LABEL) : "", 32);
         String timeText = NotificationHelper.cleanDisplayText(
@@ -142,71 +309,66 @@ public class AdhanPlaybackService extends Service {
         if (label.isEmpty()) label = "الصلاة";
 
         JSONObject state = NotificationHelper.readState(this);
-        String adhanTitle = NotificationHelper.cleanDisplayText(state.optString("adhanTitle", ""), 80);
-        String assetPath = NotificationHelper.sanitizeAdhanAssetPath(
-                state.optString("adhanAssetPath", NotificationHelper.DEFAULT_ADHAN_ASSET));
+        String adhanTitle = isIqama ? "" : NotificationHelper.cleanDisplayText(state.optString("adhanTitle", ""), 80);
+        String assetPath = isIqama
+                ? NotificationHelper.sanitizeIqamaAssetPath(intent.getStringExtra(EXTRA_AUDIO_ASSET_PATH))
+                : NotificationHelper.sanitizeAdhanAssetPath(
+                        state.optString("adhanAssetPath", NotificationHelper.DEFAULT_ADHAN_ASSET));
 
         currentLabel = label;
-        currentTimeText = timeText;
         currentAdhanTitle = adhanTitle;
-        currentAssetPath = assetPath;
+        currentIsIqama = isIqama;
 
         NotificationHelper.ensureChannels(this);
 
         // Must call startForeground quickly on Android 8+ after startForegroundService().
-        boolean silentNow = isPhoneSilent();
-        Notification playingNotif = buildAdhanNotification(label, timeText, adhanTitle, true, silentNow);
+        int fgId = isIqama ? NotificationHelper.ID_IQAMA_PLAYING : NotificationHelper.ID_ADHAN_PLAYING;
+        Notification playingNotif = buildAdhanNotification(label, timeText, adhanTitle, true, isIqama);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NotificationHelper.ID_ADHAN_PLAYING, playingNotif,
+            startForeground(fgId, playingNotif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
-            startForeground(NotificationHelper.ID_ADHAN_PLAYING, playingNotif);
+            startForeground(fgId, playingNotif);
         }
 
-        // If a phone or VoIP call is already active, do NOT play Adhan audio; post silent reminder and exit.
-        if (isCallActive(audioManager)) {
-            postSilentReminderNotice(label, timeText, adhanTitle);
+        if (isIqama && assetPath.isEmpty()) {
+            NotificationHelper.postIqamaNoticeNotification(this, label, timeText);
             stopAdhanAndFinish();
             return START_NOT_STICKY;
         }
 
-        isCurrentlyMuted = silentNow;
-        registerAudioMonitors();
-
-        if (!isCurrentlyMuted) {
-            if (!requestAdhanAudioFocus()) {
-                // Another call or higher-priority owner refused focus -> silent notice only.
-                postSilentReminderNotice(label, timeText, adhanTitle);
-                stopAdhanAndFinish();
-                return START_NOT_STICKY;
-            }
+        // If a phone or VoIP call is already active, do NOT play audio; post silent reminder and exit.
+        if (isCallActive(audioManager)) {
+            postSilentReminderNotice(label, timeText, adhanTitle, isIqama);
+            stopAdhanAndFinish();
+            return START_NOT_STICKY;
         }
 
-        startPlayback(assetPath, isCurrentlyMuted);
+        resolveAudioRouting(label);
+        registerAudioMonitors();
+        if (!requestAdhanAudioFocus() && isCallActive(audioManager)) {
+            postSilentReminderNotice(label, timeText, adhanTitle, isIqama);
+            stopAdhanAndFinish();
+            return START_NOT_STICKY;
+        }
+        ensureAudibleFloorIfZero();
+        hadPositiveVolume = streamVolume() > 0;
+        startMediaSession();
+        startPlayback(assetPath, currentAudioUsage);
         return START_NOT_STICKY;
     }
 
-    private void postSilentReminderNotice(String label, String timeText, String adhanTitle) {
+    private void postSilentReminderNotice(String label, String timeText, String adhanTitle, boolean isIqama) {
         if (NotificationHelper.hasNotificationPermission(this)) {
             try {
-                Notification notice = buildAdhanNotification(label, timeText, adhanTitle, false, true);
-                NotificationManagerCompat.from(this).notify(NotificationHelper.ID_ADHAN_NOTICE, notice);
+                Notification notice = buildAdhanNotification(label, timeText, adhanTitle, false, isIqama);
+                int noticeId = isIqama ? NotificationHelper.ID_IQAMA_NOTICE : NotificationHelper.ID_ADHAN_NOTICE;
+                NotificationHelper.postIfAllowed(this, noticeId, notice);
             } catch (Exception ignored) {}
         }
     }
 
     private void registerAudioMonitors() {
-        if (!ringerReceiverRegistered) {
-            try {
-                IntentFilter filter = new IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    registerReceiver(ringerModeReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-                } else {
-                    registerReceiver(ringerModeReceiver, filter);
-                }
-                ringerReceiverRegistered = true;
-            } catch (Exception ignored) {}
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null && modeChangedListener == null) {
             try {
                 AudioManager.OnModeChangedListener listener = mode -> {
@@ -221,12 +383,6 @@ public class AdhanPlaybackService extends Service {
     }
 
     private void unregisterAudioMonitors() {
-        if (ringerReceiverRegistered) {
-            try {
-                unregisterReceiver(ringerModeReceiver);
-            } catch (Exception ignored) {}
-            ringerReceiverRegistered = false;
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null && modeChangedListener != null) {
             try {
                 audioManager.removeOnModeChangedListener((AudioManager.OnModeChangedListener) modeChangedListener);
@@ -237,26 +393,28 @@ public class AdhanPlaybackService extends Service {
 
     private boolean requestAdhanAudioFocus() {
         if (audioManager == null) return true;
-        if (hasAudioFocus) return true;
+        if (hasAudioFocus && audioFocusUsage == currentAudioUsage) return true;
+        if (hasAudioFocus) {
+            abandonAdhanAudioFocus();
+        }
         try {
             int result;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (audioFocusRequest == null) {
-                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                            .setAudioAttributes(AdhanAudioHelper.buildCleanVoiceAttributes(AudioAttributes.USAGE_ALARM))
-                            .setAcceptsDelayedFocusGain(false)
-                            .setOnAudioFocusChangeListener(focusChangeListener, handler)
-                            .build();
-                }
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(AdhanAudioHelper.buildCleanVoiceAttributes(currentAudioUsage))
+                        .setAcceptsDelayedFocusGain(false)
+                        .setOnAudioFocusChangeListener(focusChangeListener, handler)
+                        .build();
                 result = audioManager.requestAudioFocus(audioFocusRequest);
             } else {
                 result = audioManager.requestAudioFocus(
                         focusChangeListener,
-                        AudioManager.STREAM_ALARM,
-                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                        currentAudioStream,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
                 );
             }
             hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+            audioFocusUsage = hasAudioFocus ? currentAudioUsage : -1;
             return hasAudioFocus;
         } catch (Exception ignored) {
             return true;
@@ -275,69 +433,26 @@ public class AdhanPlaybackService extends Service {
             }
         } catch (Exception ignored) {}
         hasAudioFocus = false;
+        audioFocusUsage = -1;
     }
 
-    private void syncWithSystemAudioState() {
-        if (isCallActive(audioManager)) {
-            stopAdhanAndFinish();
-            return;
-        }
-        boolean shouldBeMuted = isPhoneSilent();
-        if (shouldBeMuted == isCurrentlyMuted) return;
-
-        isCurrentlyMuted = shouldBeMuted;
-        if (!shouldBeMuted) {
-            if (!requestAdhanAudioFocus()) {
-                stopAdhanAndFinish();
-                return;
-            }
-        } else {
-            abandonAdhanAudioFocus();
-        }
-
-        applyLiveMuteState(shouldBeMuted);
-        updateForegroundNotification(shouldBeMuted);
-    }
-
-    private void applyLiveMuteState(boolean muted) {
-        synchronized (this) {
-            if (pcmPlayer != null) {
-                pcmPlayer.setMuted(muted);
-            }
-            if (mediaPlayer != null) {
-                try {
-                    float vol = muted ? 0f : AdhanAudioHelper.getHeadroomVolume(currentAssetPath);
-                    mediaPlayer.setVolume(vol, vol);
-                } catch (Exception ignored) {}
-            }
-        }
-    }
-
-    private void updateForegroundNotification(boolean muted) {
-        if (!NotificationHelper.hasNotificationPermission(this)) return;
-        try {
-            Notification updated = buildAdhanNotification(currentLabel, currentTimeText, currentAdhanTitle, true, muted);
-            NotificationManagerCompat.from(this).notify(NotificationHelper.ID_ADHAN_PLAYING, updated);
-        } catch (Exception ignored) {}
-    }
-
-    private Notification buildAdhanNotification(String label, String timeText, String adhanTitle, boolean ongoing, boolean silent) {
-        String title = "حان الآن أذان " + label + (timeText.isEmpty() ? "" : " · " + timeText);
-        String baseText = adhanTitle.isEmpty() ? "حيّ على الصلاة" : adhanTitle;
-        String text = (ongoing && silent)
-                ? "الهاتف صامت — ألغِ الصامت لسماع الأذان"
-                : baseText;
+    private Notification buildAdhanNotification(String label, String timeText, String adhanTitle, boolean ongoing, boolean isIqama) {
+        String title = isIqama
+                ? "باقي ٥ دقائق على الإقامة"
+                : ("حان الآن أذان " + label + (timeText.isEmpty() ? "" : " · " + timeText));
+        String text = isIqama ? "أدرك صلاة الجماعة" : (adhanTitle.isEmpty() ? "حيّ على الصلاة" : adhanTitle);
+        String channel = isIqama ? NotificationHelper.CHANNEL_IQAMA : NotificationHelper.CHANNEL_ADHAN;
 
         Intent stopIntent = new Intent(this, AdhanPlaybackService.class);
         stopIntent.setAction(ACTION_STOP_ADHAN);
         PendingIntent stopPi = PendingIntent.getService(
                 this,
-                3001,
+                isIqama ? 3002 : 3001,
                 stopIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, NotificationHelper.CHANNEL_ADHAN)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, channel)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(NotificationHelper.BRAND_COLOR)
                 .setContentTitle(title)
@@ -346,35 +461,43 @@ public class AdhanPlaybackService extends Service {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(NotificationHelper.launchIntent(this, "prayer", 105));
+                .setContentIntent(NotificationHelper.launchIntent(this, "prayer", isIqama ? 110 : 105));
 
         if (ongoing) {
             builder.setOngoing(true)
                     .setDeleteIntent(stopPi)
-                    .addAction(0, "إيقاف الأذان", stopPi);
+                    .addAction(0, isIqama ? "إيقاف التنبيه" : "إيقاف الأذان", stopPi);
         } else {
             builder.setAutoCancel(true);
         }
         return builder.build();
     }
 
-    private void startPlayback(String assetPath, boolean initialMuted) {
+    private void stopIfCurrent(int gen) {
+        handler.post(() -> {
+            if (playGeneration.get() == gen) stopAdhanAndFinish();
+        });
+    }
+
+    private void startPlayback(String assetPath, int audioUsage) {
         final int gen = playGeneration.incrementAndGet();
+        final AtomicBoolean fallbackTriggered = new AtomicBoolean(false);
         releasePlayerInternal();
-        acquireWakeLock();
+        handler.postDelayed(stateWatchdogRunnable, WATCHDOG_INTERVAL_MS);
+        handler.postDelayed(timeoutStopRunnable, MAX_PLAYBACK_MS);
 
         playbackExecutor.execute(() -> {
             if (playGeneration.get() != gen) return;
             if (isCallActive(audioManager)) {
-                handler.post(this::stopAdhanAndFinish);
+                stopIfCurrent(gen);
                 return;
             }
             final AtomicReference<AdhanPcmPlayer> pcmRef = new AtomicReference<>();
             AdhanPcmPlayer candidate = new AdhanPcmPlayer(
                     this,
                     assetPath,
-                    AudioAttributes.USAGE_ALARM,
-                    initialMuted,
+                    audioUsage,
+                    false,
                     new AdhanPcmPlayer.Callback() {
                         @Override
                         public void onCompleted() {
@@ -388,49 +511,62 @@ public class AdhanPlaybackService extends Service {
 
                         @Override
                         public void onError(String reason) {
+                            if (playGeneration.get() != gen) return;
                             handler.post(() -> {
-                                synchronized (AdhanPlaybackService.this) {
-                                    if (pcmPlayer != pcmRef.get()) return;
-                                }
-                                stopAdhanAndFinish();
+                                if (playGeneration.get() != gen || playbackExecutor.isShutdown()) return;
+                                playbackExecutor.execute(() -> {
+                                    if (playGeneration.get() != gen) return;
+                                    if (isCallActive(audioManager)) {
+                                        stopIfCurrent(gen);
+                                        return;
+                                    }
+                                    synchronized (AdhanPlaybackService.this) {
+                                        if (pcmPlayer != pcmRef.get()) return;
+                                        pcmPlayer.release();
+                                        pcmPlayer = null;
+                                    }
+                                    if (fallbackTriggered.compareAndSet(false, true)) {
+                                        startFallbackMediaPlayer(assetPath, gen, audioUsage);
+                                    }
+                                });
                             });
                         }
                     }
             );
             pcmRef.set(candidate);
             if (candidate.prepare()) {
-                if (playGeneration.get() != gen) {
-                    candidate.release();
-                    return;
-                }
                 synchronized (this) {
+                    if (playGeneration.get() != gen) {
+                        candidate.release();
+                        return;
+                    }
                     pcmPlayer = candidate;
+                    candidate.play();
                 }
-                candidate.setMuted(isCurrentlyMuted);
-                candidate.play();
-                schedulePlaybackTimeoutAndWatchdog(gen, MAX_PLAYBACK_MS);
                 return;
             }
             candidate.release();
-            startFallbackMediaPlayer(assetPath, gen, initialMuted);
+            if (playGeneration.get() == gen && fallbackTriggered.compareAndSet(false, true)) {
+                startFallbackMediaPlayer(assetPath, gen, audioUsage);
+            }
         });
     }
 
-    private void startFallbackMediaPlayer(String assetPath, int gen, boolean initialMuted) {
+    private void startFallbackMediaPlayer(String assetPath, int gen, int audioUsage) {
         MediaPlayer mp = null;
         try (AssetFileDescriptor afd = AdhanAudioHelper.openAssetFdWithFallback(this, assetPath)) {
             if (afd == null || playGeneration.get() != gen) {
-                handler.post(this::stopAdhanAndFinish);
+                stopIfCurrent(gen);
                 return;
             }
             mp = new MediaPlayer();
-            mp.setAudioAttributes(AdhanAudioHelper.buildCleanVoiceAttributes(AudioAttributes.USAGE_ALARM));
-            float vol = initialMuted ? 0f : AdhanAudioHelper.getHeadroomVolume(assetPath);
+            mp.setAudioAttributes(AdhanAudioHelper.buildCleanVoiceAttributes(audioUsage));
+            float vol = AdhanAudioHelper.getHeadroomVolume(assetPath);
             mp.setVolume(vol, vol);
             mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-            mp.setOnCompletionListener(player -> handler.post(this::stopAdhanAndFinish));
+            mp.setOnCompletionListener(player -> stopIfCurrent(gen));
             mp.setOnErrorListener((player, what, extra) -> {
-                handler.post(this::stopAdhanAndFinish);
+                stopIfCurrent(gen);
                 return true;
             });
             mp.prepare();
@@ -438,37 +574,32 @@ public class AdhanPlaybackService extends Service {
             if (offsetMs > 0) {
                 AdhanAudioHelper.seekExact(mp, offsetMs);
             }
-            if (playGeneration.get() != gen) {
-                try { mp.release(); } catch (Exception ignored) {}
-                return;
-            }
-            final MediaPlayer readyPlayer = mp;
             synchronized (this) {
-                mediaPlayer = readyPlayer;
+                if (playGeneration.get() != gen) {
+                    mp.release();
+                    return;
+                }
+                mediaPlayer = mp;
+                mp.start();
             }
-            float liveVol = isCurrentlyMuted ? 0f : AdhanAudioHelper.getHeadroomVolume(assetPath);
-            readyPlayer.setVolume(liveVol, liveVol);
-            readyPlayer.start();
             int endLimit = AdhanAudioHelper.getEndLimitMs(assetPath);
             long stopAfterMs = (endLimit > offsetMs)
                     ? Math.min(MAX_PLAYBACK_MS, endLimit - offsetMs)
                     : MAX_PLAYBACK_MS;
-            schedulePlaybackTimeoutAndWatchdog(gen, stopAfterMs);
+            schedulePlaybackTimeout(gen, stopAfterMs);
         } catch (Exception e) {
             if (mp != null) {
                 try { mp.release(); } catch (Exception ignored) {}
             }
-            handler.post(this::stopAdhanAndFinish);
+            stopIfCurrent(gen);
         }
     }
 
-    private void schedulePlaybackTimeoutAndWatchdog(int gen, long delayMs) {
+    private void schedulePlaybackTimeout(int gen, long delayMs) {
         handler.post(() -> {
             if (playGeneration.get() == gen) {
                 handler.removeCallbacks(timeoutStopRunnable);
                 handler.postDelayed(timeoutStopRunnable, Math.max(1000L, delayMs));
-                handler.removeCallbacks(stateWatchdogRunnable);
-                handler.postDelayed(stateWatchdogRunnable, WATCHDOG_INTERVAL_MS);
             }
         });
     }
@@ -506,18 +637,22 @@ public class AdhanPlaybackService extends Service {
             } catch (Exception ignored) {}
             mediaPlayer = null;
         }
-        if (wakeLock != null && wakeLock.isHeld()) {
-            try {
-                wakeLock.release();
-            } catch (Exception ignored) {}
-        }
     }
 
     private void releasePlayer() {
         playGeneration.incrementAndGet();
         releasePlayerInternal();
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception ignored) {}
+        }
+        releaseMediaSession();
         unregisterAudioMonitors();
         abandonAdhanAudioFocus();
+        restoreVolumeIfAutoBoosted();
+        activeVolumeStream = AudioManager.STREAM_MUSIC;
+        releaseHandoffWakeLock();
     }
 
     private void stopAdhanAndFinish() {

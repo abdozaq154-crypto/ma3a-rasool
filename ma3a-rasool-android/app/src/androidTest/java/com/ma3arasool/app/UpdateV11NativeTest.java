@@ -38,21 +38,58 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class UpdateV11NativeTest {
     private Context ctx;
+    private String savedState, savedQueue;
+    private long savedLast;
+    private int originalVolume = -1;
+
+    private AudioManager prepareAudio() {
+        AudioManager am = ctx.getSystemService(AudioManager.class);
+        assertNotNull(am);
+        assertFalse("Skip audio tests during calls", AdhanPlaybackService.isCallActive(am));
+        assertFalse("Run audio tests when other media is paused", am.isMusicActive());
+        originalVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, 2, 0);
+        return am;
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean adhanRunning() {
+        android.app.ActivityManager manager = ctx.getSystemService(android.app.ActivityManager.class);
+        for (android.app.ActivityManager.RunningServiceInfo service : manager.getRunningServices(100)) {
+            if (service.service.getClassName().equals(AdhanPlaybackService.class.getName())) return true;
+        }
+        return false;
+    }
 
     @Before
     public void setUp() {
         ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        assertTrue(ctx.getPackageName().endsWith(".dev"));
+        android.content.SharedPreferences prefs = NotificationHelper.prefs(ctx);
+        savedState = prefs.getString(NotificationHelper.KEY_STATE_JSON, null);
+        savedQueue = prefs.getString(NotificationHelper.KEY_NEXT_PRAYER_JSON, null);
+        savedLast = prefs.getLong(NotificationHelper.KEY_LAST_ADHAN_MS, -1L);
         NotificationHelper.ensureChannels(ctx);
     }
 
     @After
     public void tearDown() {
+        if (ctx == null || !ctx.getPackageName().endsWith(".dev")) return;
         // Stop Adhan if running and cancel test notifications cleanly
         try {
-            Intent stop = new Intent(ctx, AdhanPlaybackService.class);
-            stop.setAction(AdhanPlaybackService.ACTION_STOP_ADHAN);
-            ctx.startService(stop);
+            ctx.stopService(new Intent(ctx, AdhanPlaybackService.class));
         } catch (Exception ignored) {}
+        if (originalVolume >= 0) {
+            ctx.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_MUSIC, originalVolume, 0);
+        }
+        android.content.SharedPreferences.Editor editor = NotificationHelper.prefs(ctx).edit()
+                .putString(NotificationHelper.KEY_STATE_JSON, savedState)
+                .putString(NotificationHelper.KEY_NEXT_PRAYER_JSON, savedQueue);
+        if (savedLast == -1L) editor.remove(NotificationHelper.KEY_LAST_ADHAN_MS);
+        else editor.putLong(NotificationHelper.KEY_LAST_ADHAN_MS, savedLast);
+        editor.commit();
+        NotificationScheduler.scheduleNextAdhanAlarm(ctx);
+        NotificationScheduler.scheduleNextPrePrayerAlarm(ctx);
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm != null) {
             nm.cancel(NotificationHelper.ID_PRE_PRAYER);
@@ -61,15 +98,15 @@ public class UpdateV11NativeTest {
     }
 
     @Test
-    public void testFourteenDayScheduleAndPrePrayerResolution() throws Exception {
+    public void testThirtyDayScheduleAndPrePrayerResolution() throws Exception {
         long now = System.currentTimeMillis();
         JSONArray upcoming = new JSONArray();
-        // Put Sunrise first (+10 min), Last Third (+20 min), Dhuhr (+45 min), then 14 days of 6 entries = 84 entries
+        // Put Sunrise first (+10 min), Last Third (+20 min), Dhuhr (+45 min), then 29 full days of seven events
         String[] labels = {"الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء", "الثلث الأخير"};
         upcoming.put(new JSONObject().put("label", "الشروق").put("timeText", "٦:٢٥ ص").put("timeMs", now + 10 * 60_000L));
         upcoming.put(new JSONObject().put("label", "الثلث الأخير").put("timeText", "١٢:٥٥ ص").put("timeMs", now + 20 * 60_000L));
         upcoming.put(new JSONObject().put("label", "الظهر").put("timeText", "١١:٤٢ ص").put("timeMs", now + 45 * 60_000L));
-        for (int day = 1; day <= 13; day++) {
+        for (int day = 1; day <= 29; day++) {
             for (int j = 0; j < labels.length; j++) {
                 long t = now + (day * 86_400_000L) + (j * 7_200_000L);
                 upcoming.put(new JSONObject().put("label", labels[j]).put("timeText", "١٢:٠٠").put("timeMs", t));
@@ -100,9 +137,9 @@ public class UpdateV11NativeTest {
         payload.put("upcoming", upcoming);
 
         String sanitized = NotificationHelper.sanitizeNextPrayerJson(payload.toString());
-        assertFalse("Sanitized 14-day prayer JSON should not be empty", sanitized.isEmpty());
+        assertFalse("Sanitized 30-day prayer JSON should not be empty", sanitized.isEmpty());
         JSONObject parsed = new JSONObject(sanitized);
-        assertEquals("Should retain all 94 upcoming entries (< 120 cap)", 94, parsed.getJSONArray("upcoming").length());
+        assertEquals("Should retain all 206 upcoming entries", 206, parsed.getJSONArray("upcoming").length());
         assertEquals("Should retain all 6 todaySchedule rows", 6, parsed.getJSONArray("todaySchedule").length());
 
         NotificationHelper.prefs(ctx).edit().putString(NotificationHelper.KEY_NEXT_PRAYER_JSON, sanitized).commit();
@@ -201,8 +238,15 @@ public class UpdateV11NativeTest {
                     .put("contentMode", "hijri")
                     .put("fontStyle", "app")
                     .put("tapAction", "prayer");
-            WidgetConfig.save(ctx, t, cfg.toString());
-            WidgetConfig loaded = WidgetConfig.load(ctx, t);
+            String key = "widget_cfg_v2_" + t;
+            String original = NotificationHelper.prefs(ctx).getString(key, null);
+            WidgetConfig loaded;
+            try {
+                WidgetConfig.save(ctx, t, cfg.toString());
+                loaded = WidgetConfig.load(ctx, t);
+            } finally {
+                NotificationHelper.prefs(ctx).edit().putString(key, original).commit();
+            }
             assertEquals("#FFFFFF", loaded.textHex);
             assertEquals("#FFD426", loaded.accentHex);
             assertNotNull("Glass bitmap should render for " + t,
@@ -224,24 +268,107 @@ public class UpdateV11NativeTest {
 
     @Test
     public void testAdhanServiceLifecycleAndCallCheck() throws Exception {
-        AudioManager am = ctx.getSystemService(AudioManager.class);
-        assertNotNull(am);
-        assertFalse("Phone is not in an active call during test", AdhanPlaybackService.isCallActive(am));
+        prepareAudio();
 
-        // Start foreground Adhan service briefly (2s) then stop cleanly — verifies foreground service start,
-        // audio focus / ringer receiver registration, PCM player init, and clean teardown on real Galaxy A52!
+        // Start the foreground service briefly, then verify the explicit stop action.
         Intent play = new Intent(ctx, AdhanPlaybackService.class);
         play.setAction(AdhanPlaybackService.ACTION_PLAY_ADHAN);
         play.putExtra(NotificationScheduler.EXTRA_PRAYER_LABEL, "العصر");
         play.putExtra(NotificationScheduler.EXTRA_PRAYER_TIME_TEXT, "٢:٣٦ م");
         ContextCompat.startForegroundService(ctx, play);
 
-        Thread.sleep(1500L);
+        Thread.sleep(1000L);
+        assertTrue(adhanRunning());
 
         Intent stop = new Intent(ctx, AdhanPlaybackService.class);
         stop.setAction(AdhanPlaybackService.ACTION_STOP_ADHAN);
         ctx.startService(stop);
 
         Thread.sleep(600L);
+        assertFalse(adhanRunning());
+    }
+
+    @Test
+    public void testVolumeZeroStopsOnlyThisPrayer() throws Exception {
+        AudioManager am = prepareAudio();
+        Intent play = new Intent(ctx, AdhanPlaybackService.class)
+                .setAction(AdhanPlaybackService.ACTION_PLAY_ADHAN);
+        NotificationHelper.prefs(ctx).edit().putString(NotificationHelper.KEY_STATE_JSON,
+                new JSONObject().put("adhanSilentMode", "respect").toString()).commit();
+        // The read-only, host-muted emulator can safely exercise the automatic zero-at-start boost.
+        boolean emulator = android.os.Build.MODEL.startsWith("sdk_gphone");
+        boolean keyTest = "true".equals(InstrumentationRegistry.getArguments().getString("systemVolumeKey"));
+        boolean interactive = ctx.getSystemService(android.os.PowerManager.class).isInteractive();
+        if (emulator) am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
+        for (String prayer : new String[]{"الظهر", "العصر", "المغرب", "العشاء", "الفجر"}) {
+            play.putExtra(NotificationScheduler.EXTRA_PRAYER_LABEL, prayer);
+            ContextCompat.startForegroundService(ctx, play);
+            for (int i = 0; i < 60 && !am.isMusicActive(); i++) Thread.sleep(50L);
+            assertTrue("Audio did not start for " + prayer, am.isMusicActive());
+            assertTrue(adhanRunning());
+            assertEquals(AudioManager.STREAM_MUSIC, AdhanPlaybackService.getActiveVolumeStream());
+            assertTrue(am.getStreamVolume(AudioManager.STREAM_MUSIC) > 0);
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, 1, 0);
+            Thread.sleep(250L);
+            assertTrue("Low volume should keep playing", adhanRunning());
+            if (keyTest || (emulator && interactive)) {
+                // An explicit key-event test is separate from the stream transition assertion.
+                try (android.os.ParcelFileDescriptor key = InstrumentationRegistry.getInstrumentation()
+                        .getUiAutomation().executeShellCommand("input keyevent KEYCODE_VOLUME_DOWN")) {
+                    for (int i = 0; i < 25 && am.getStreamVolume(AudioManager.STREAM_MUSIC) != 0; i++) Thread.sleep(40L);
+                }
+            } else {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0);
+            }
+            assertEquals(0, am.getStreamVolume(AudioManager.STREAM_MUSIC));
+            for (int i = 0; i < 24 && adhanRunning(); i++) Thread.sleep(50L);
+            assertFalse("Service should finish at zero for " + prayer, adhanRunning());
+            assertEquals(0, am.getStreamVolume(AudioManager.STREAM_MUSIC));
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, 2, 0);
+            Thread.sleep(250L);
+            assertFalse("Raising volume should not resume " + prayer, adhanRunning());
+            assertFalse(am.isMusicActive());
+            if (keyTest) break;
+        }
+    }
+
+    @Test
+    public void testFajrSilentPolicyEarlyAlarmDedupAndBillingIds() throws Exception {
+        // Legacy settings cannot opt a prayer out of the new uniform ringer behaviour.
+        for (String mode : new String[]{"respect", "fajr", "all"}) {
+            JSONObject clean = NotificationHelper.sanitizeStateJson(ctx,
+                    new JSONObject().put("adhanSilentMode", mode).toString());
+            assertFalse(clean.has("adhanSilentMode"));
+            assertTrue(clean.getBoolean("adhanEnabled"));
+        }
+
+        // 2. Early-fire race condition regression test: Isha fires 50ms early -> next Adhan MUST resolve to Fajr, never Isha again
+        long now = System.currentTimeMillis();
+        long ishaMs = now + 50L;
+        long fajrMs = now + 8 * 3_600_000L;
+        JSONArray upcoming = new JSONArray();
+        upcoming.put(new JSONObject().put("label", "العشاء").put("timeText", "٧:٤٠ م").put("timeMs", ishaMs));
+        upcoming.put(new JSONObject().put("label", "الفجر").put("timeText", "٤:٣٠ ص").put("timeMs", fajrMs));
+        JSONObject payload = new JSONObject()
+                .put("label", "العشاء")
+                .put("timeText", "٧:٤٠ م")
+                .put("timeMs", ishaMs)
+                .put("upcoming", upcoming);
+        String sanitized = NotificationHelper.sanitizeNextPrayerJson(payload.toString());
+        NotificationHelper.prefs(ctx).edit()
+                .putString(NotificationHelper.KEY_NEXT_PRAYER_JSON, sanitized)
+                .putLong(NotificationHelper.KEY_LAST_ADHAN_MS, ishaMs)
+                .commit();
+
+        JSONObject nextAfterIsha = NotificationHelper.resolveNextPrayer(ctx, true, ishaMs + 60_000L);
+        assertNotNull("Next Adhan after early-firing Isha must not be null", nextAfterIsha);
+        assertEquals("Next Adhan after Isha must be Fajr", "الفجر", nextAfterIsha.getString("label"));
+
+        // Clean up KEY_LAST_ADHAN_MS so other tests aren't affected
+        NotificationHelper.prefs(ctx).edit().remove(NotificationHelper.KEY_LAST_ADHAN_MS).commit();
+
+        // 3. Google Play Billing product IDs allowlist
+        assertEquals(6, com.ma3arasool.app.billing.PlaySupportBillingManager.SUPPORT_PRODUCT_IDS.size());
+        assertTrue(com.ma3arasool.app.billing.PlaySupportBillingManager.SUPPORT_PRODUCT_IDS.contains("support_tier_250"));
     }
 }

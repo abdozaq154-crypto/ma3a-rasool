@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="banner_lab" android:shortcutShortLabel="@string/qa_label">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="@string/qa_target" android:targetClass="com.ma3arasool.app.BannerLab"/>
+    </shortcut>
+</shortcuts>
