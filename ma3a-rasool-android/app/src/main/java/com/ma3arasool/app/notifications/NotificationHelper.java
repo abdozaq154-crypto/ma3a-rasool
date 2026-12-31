@@ -9,9 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.icu.util.IslamicCalendar;
 import android.os.Build;
 import android.os.SystemClock;
-import android.view.View;
 import android.widget.RemoteViews;
 
 import androidx.core.app.ActivityCompat;
@@ -788,6 +788,10 @@ public final class NotificationHelper {
         postIfAllowed(context, ID_IQAMA_NOTICE, builder.build());
     }
 
+    private static boolean usesQaPrayerCard(Context context) {
+        return "com.ma3arasool.app".equals(context.getPackageName());
+    }
+
     public static void postPrePrayerNotification(Context context, String label, String timeText, int minutesBefore, String kind) {
         if (!hasNotificationPermission(context)) return;
         ensureChannels(context);
@@ -795,12 +799,19 @@ public final class NotificationHelper {
 
         String title;
         String body;
+        boolean qaCard = usesQaPrayerCard(context);
         if ("sunrise".equals(kind)) {
             title = "وقت الشروق" + (timeText.isEmpty() ? "" : " · " + timeText);
-            body = "أشرقت الشمس الآن — يبدأ وقت صلاة الضحى بعد ربع ساعة ☀️";
+            body = qaCard ? "حان وقت الشروق" : "أشرقت الشمس الآن — يبدأ وقت صلاة الضحى بعد ربع ساعة ☀️";
         } else if ("last_third".equals(kind)) {
             title = "بدأ الثلث الأخير من الليل" + (timeText.isEmpty() ? "" : " · " + timeText);
-            body = "وقت السَّحَر وقيام الليل والدعاء المستجاب — أحيِ ليلك ولو بركعتين 🌙";
+            body = qaCard ? "وقت القيام والدعاء" : "وقت السَّحَر وقيام الليل والدعاء المستجاب — أحيِ ليلك ولو بركعتين 🌙";
+        } else if (qaCard) {
+            int mins = Math.max(1, minutesBefore);
+            title = (label.isEmpty() ? "الصلاة القادمة" : "أذان " + label)
+                    + (timeText.isEmpty() ? "" : "  ·  " + timeText);
+            body = "باقي " + arNum.format(mins) + (mins >= 3 && mins <= 10 ? " دقائق" : " دقيقة")
+                    + "، استعد للصلاة";
         } else {
             String cleanLabel = label.isEmpty() ? "الصلاة القادمة" : label;
             int mins = Math.max(1, minutesBefore);
@@ -968,30 +979,24 @@ public final class NotificationHelper {
         } catch (Exception ignored) {}
     }
 
-    private static String buildUpcomingPrayerStrip(Context context, long currentTargetMs) {
-        JSONObject prayer = readPrayerSnapshot(context);
-        if (prayer == null) return "";
-        try {
-            JSONArray upcoming = prayer.optJSONArray("upcoming");
-            if (upcoming == null || upcoming.length() <= 1) return "";
-            StringBuilder sb = new StringBuilder();
-            int added = 0;
-            for (int i = 0; i < upcoming.length() && added < 4; i++) {
-                JSONObject item = upcoming.optJSONObject(i);
-                if (item == null) continue;
-                long ms = item.optLong("timeMs", 0L);
-                if (ms <= currentTargetMs) continue;
-                String lbl = cleanDisplayText(item.optString("label", ""), 20);
-                if ("الثلث الأخير".equals(lbl)) continue;
-                String t = cleanDisplayText(item.optString("timeText", ""), 20);
-                if (lbl.isEmpty() || t.isEmpty()) continue;
-                if (added > 0) sb.append("  ·  ");
-                sb.append(lbl).append(" ").append(t);
-                added++;
-            }
-            return sb.toString();
-        } catch (Exception ignored) {
-            return "";
+    // Match the app's ar-SA-u-ca-islamic-umalqura calendar in the phone's zone.
+    // The web snapshot may be several days old when the app is in the background.
+    private static boolean isRamadan(long nowMs) {
+        IslamicCalendar today = new IslamicCalendar();
+        today.setCalculationType(IslamicCalendar.CalculationType.ISLAMIC_UMALQURA);
+        today.setTimeInMillis(nowMs);
+        return today.get(IslamicCalendar.MONTH) == IslamicCalendar.RAMADAN;
+    }
+
+    private static int prayerScene(String label, boolean ramadan, boolean compact) {
+        if (ramadan) return compact ? R.drawable.qa_ramadan_small : R.drawable.qa_ramadan;
+        switch (label) {
+            case "الفجر": return compact ? R.drawable.qa_fajr_small : R.drawable.qa_fajr;
+            case "الشروق":
+            case "الظهر": return compact ? R.drawable.qa_dhuhr_small : R.drawable.qa_dhuhr;
+            case "العصر": return compact ? R.drawable.qa_asr_small : R.drawable.qa_asr;
+            case "المغرب": return compact ? R.drawable.qa_maghrib_small : R.drawable.qa_maghrib;
+            default: return compact ? R.drawable.qa_isha_small : R.drawable.qa_isha;
         }
     }
 
@@ -1006,6 +1011,7 @@ public final class NotificationHelper {
             return;
         }
         try {
+            // Include sunrise on the display, never in the five adhan alarms.
             JSONObject next = resolveNextPrayer(context, false);
             if (next == null) {
                 NotificationManagerCompat.from(context).cancel(ID_PRAYER_LOCKSCREEN);
@@ -1024,26 +1030,24 @@ public final class NotificationHelper {
 
             long remainingMs = Math.max(0L, targetMs - now);
             long chronoBase = SystemClock.elapsedRealtime() + remainingMs;
-            String title = timeText.isEmpty() ? label : (label + " · " + timeText);
+            boolean ramadan = isRamadan(now);
+            if (timeText.isEmpty()) {
+                timeText = DateFormat.getTimeInstance(DateFormat.SHORT, new Locale("ar", "EG"))
+                        .format(new Date(targetMs));
+            }
+            String title = (ramadan && !"الشروق".equals(label)) ? label : label + " · " + timeText;
 
             RemoteViews compactView = new RemoteViews(context.getPackageName(), R.layout.notif_prayer_clock_compact);
+            compactView.setImageViewResource(R.id.notif_prayer_scene, prayerScene(label, ramadan, true));
             compactView.setTextViewText(R.id.notif_prayer_title, title);
-            compactView.setTextViewText(R.id.notif_prayer_sub, "الصلاة القادمة");
             compactView.setChronometerCountDown(R.id.notif_chronometer, true);
             compactView.setChronometer(R.id.notif_chronometer, chronoBase, null, true);
 
             RemoteViews expandedView = new RemoteViews(context.getPackageName(), R.layout.notif_prayer_clock_expanded);
+            expandedView.setImageViewResource(R.id.notif_prayer_scene, prayerScene(label, ramadan, false));
             expandedView.setTextViewText(R.id.notif_prayer_title_big, title);
             expandedView.setChronometerCountDown(R.id.notif_chronometer_big, true);
             expandedView.setChronometer(R.id.notif_chronometer_big, chronoBase, null, true);
-            String strip = buildUpcomingPrayerStrip(context, targetMs);
-            if (strip.isEmpty()) {
-                expandedView.setViewVisibility(R.id.notif_prayer_strip, View.GONE);
-            } else {
-                expandedView.setViewVisibility(R.id.notif_prayer_strip, View.VISIBLE);
-                expandedView.setTextViewText(R.id.notif_prayer_strip, strip);
-            }
-
             Intent dismissIntent = new Intent(context, PrayerLockscreenReceiver.class);
             dismissIntent.setAction(PrayerLockscreenReceiver.ACTION_COUNTDOWN_DISMISSED);
             PendingIntent dismissPi = PendingIntent.getBroadcast(
@@ -1057,7 +1061,7 @@ public final class NotificationHelper {
                     .setSmallIcon(R.drawable.ic_notification)
                     .setColor(BRAND_COLOR)
                     .setContentTitle(title)
-                    .setContentText("متبقي حتى صلاة " + label)
+                    .setContentText("الوقت المتبقي حتى " + label)
                     .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
                     .setCustomContentView(compactView)
                     .setCustomBigContentView(expandedView)
@@ -1069,6 +1073,7 @@ public final class NotificationHelper {
                     .setDeleteIntent(dismissPi)
                     .setContentIntent(launchIntent(context, "prayer", 103));
 
+            builder.setShowWhen(false);
             if (!postIfAllowed(context, ID_PRAYER_LOCKSCREEN, builder.build())) return;
             NotificationScheduler.schedulePrayerRefreshAlarm(context, targetMs + 1500L);
         } catch (Exception ignored) {}
@@ -1086,3 +1091,4 @@ public final class NotificationHelper {
         }
     }
 }
+

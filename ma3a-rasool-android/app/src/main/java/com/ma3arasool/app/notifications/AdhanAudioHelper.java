@@ -17,7 +17,6 @@ import java.util.Map;
  */
 public final class AdhanAudioHelper {
     private static final Map<String, Integer> LEAD_OFFSET_MS;
-    private static final Map<String, Integer> END_LIMIT_MS;
     private static final Map<String, Float> MAKEUP_GAIN;
     private static final Map<String, Float> LOWPASS_HZ;
 
@@ -35,11 +34,6 @@ public final class AdhanAudioHelper {
         offsets.put("www/assets/adhans/egypt-cairo.mp3", 180);
         offsets.put("www/assets/adhans/al-aqsa.mp3", 100);
         LEAD_OFFSET_MS = Collections.unmodifiableMap(offsets);
-
-        // Sheikh Zayed file has an extra Ramadan Iftar announcement and partial Qur'an clip after 2:21.
-        Map<String, Integer> ends = new HashMap<>();
-        ends.put("www/assets/adhans/sheikh-zayed.mp3", 141000);
-        END_LIMIT_MS = Collections.unmodifiableMap(ends);
 
         Map<String, Float> gains = new HashMap<>();
         gains.put("www/assets/adhans/mishary-kurd.mp3", 0.78f);
@@ -94,10 +88,9 @@ public final class AdhanAudioHelper {
         return offset != null ? offset : 0;
     }
 
-    public static int getEndLimitMs(String assetPath) {
-        String key = normalizeAssetPath(assetPath).toLowerCase(Locale.ROOT);
-        Integer limit = END_LIMIT_MS.get(key);
-        return limit != null ? limit : 0;
+    public static int getEndLimitMs(Context context, String assetPath) {
+        return AdhanSelection.endLimitMs(context.getPackageName(),
+                normalizeAssetPath(assetPath).toLowerCase(Locale.ROOT));
     }
 
     public static float getMakeupGain(String assetPath) {
@@ -141,7 +134,11 @@ public final class AdhanAudioHelper {
         } catch (Exception primary) {
             if (normalized.startsWith("www/assets/iqama/")) return null;
             try {
-                return context.getAssets().openFd(NotificationHelper.DEFAULT_ADHAN_ASSET);
+                // A missing alternate Fajr file must not cause an ordinary adhan at dawn.
+                String fallback = AdhanSelection.isPhoneQa(context.getPackageName())
+                        && AdhanSelection.isFajrVoice(normalized)
+                        ? AdhanSelection.MAKKAH_FAJR : NotificationHelper.DEFAULT_ADHAN_ASSET;
+                return context.getAssets().openFd(fallback);
             } catch (Exception fallback) {
                 return null;
             }

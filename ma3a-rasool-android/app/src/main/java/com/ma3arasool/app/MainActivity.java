@@ -92,6 +92,7 @@ public class MainActivity extends AppCompatActivity {
             "home", "quran", "prayer", "library", "wird", "journal", "profile"
     )));
 
+    private QaOpening qaOpening;
     private FrameLayout rootContainer;
     private WebView webView;
     private WebViewAssetLoader assetLoader;
@@ -222,7 +223,13 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+        if (savedInstanceState == null && sanitizeScreenExtra(getIntent()) == null && "com.ma3arasool.app".equals(getPackageName())) {
+            qaOpening = new QaOpening(this);
+            rootContainer.addView(qaOpening, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         setContentView(rootContainer);
+
         applySystemBarTheme(initialNight);
 
         // Apply safe-area padding cleanly for Android 15/16+ enforced Edge-to-Edge and soft keyboard (IME).
@@ -835,7 +842,7 @@ public class MainActivity extends AppCompatActivity {
         String url = (screen != null)
                 ? BASE_URL + "?screen=" + Uri.encode(screen)
                 : BASE_URL;
-        webView.loadUrl(url);
+        webView.loadUrl(qaOpening == null ? url : url+"?qaIntro=1");
     }
 
     @Override
@@ -1069,13 +1076,62 @@ public class MainActivity extends AppCompatActivity {
                 sendPermissionsState();
                 break;
 
+            case "qaOpeningReady": {
+                runOnUiThread(() -> {
+                    if (qaOpening != null && webView != null && !isFinishing() && !isDestroyed()) {
+                        qaOpening.contentReady(webView);
+                        qaOpening = null;
+                    }
+                });
+                break;
+            }
+            case "setBookImmersive": {
+                if (!"com.ma3arasool.app".equals(getPackageName())) break;
+                final boolean reading = req.optBoolean("active", false);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || fullscreenView != null) return;
+                    WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(
+                            getWindow(), getWindow().getDecorView());
+                    if (reading) {
+                        bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                        bars.hide(WindowInsetsCompat.Type.systemBars());
+                    } else {
+                        bars.show(WindowInsetsCompat.Type.systemBars());
+                        bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT);
+                    }
+                    ViewCompat.requestApplyInsets(rootContainer);
+                });
+                break;
+            }
+
             case "setSystemTheme": {
                 final boolean dark = "dark".equalsIgnoreCase(req.optString("theme", "dark"));
                 runOnUiThread(() -> applySystemBarTheme(dark));
                 break;
             }
 
+            case "showQaLocationSettings": {
+                if ("com.ma3arasool.app".equals(getPackageName())) {
+                    runOnUiThread(() -> {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                            sendNativeLocationError("disabled");
+                        }
+                    });
+                }
+                break;
+            }
+
             case "requestNativeLocation": {
+                // If GPS is off, requesting a permission first cannot enable location.
+                if ("com.ma3arasool.app".equals(getPackageName())) {
+                    LocationManager manager = getSystemService(LocationManager.class);
+                    if (manager == null || !LocationManagerCompat.isLocationEnabled(manager)) {
+                        sendNativeLocationError("disabled");
+                        break;
+                    }
+                }
                 boolean allowPrompt = req.optBoolean("allowPrompt", false);
                 runOnUiThread(() -> {
                     if (hasLocationPermission()) {
@@ -1351,9 +1407,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean handleOpenPlayStoreRate() {
-        final String pkg = getPackageName();
+        final String pkg = "com.ma3arasool.app";
         try {
             Intent marketIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg));
+            marketIntent.setPackage("com.android.vending");
             marketIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(marketIntent);
             return true;
@@ -1404,3 +1461,5 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+
+

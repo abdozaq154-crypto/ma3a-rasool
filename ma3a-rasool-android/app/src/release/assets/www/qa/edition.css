@@ -1,0 +1,263 @@
+@font-face{font-family:Amiri;src:url(amiri.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{--display:Amiri,"Noto Sans Arabic",serif}
+body{font-weight:400}
+body:not(.is-mushaf-reading) main{padding:14px clamp(14px,4.7vw,24px) 16px}
+.app-header{padding:9px 18px;min-height:62px}
+.brand{gap:9px}
+.brand-copy strong{font:700 21px/1.35 var(--display)}
+.brand-copy small{font-weight:500;font-size:10.5px}
+.app-header .icon-button{border:none;background:transparent;color:var(--accent)}
+.app-header .header-actions{gap:0}
+.page-intro{padding:0 0 12px}
+.page-intro h1,.home-heading h1{font:700 30px/1.45 var(--display);margin:0}
+.section-heading h2{font:700 23px/1.6 var(--display)}
+.screen .section-heading .eyebrow:not([id]){display:none}
+.page-intro p,.note-card p,.settings-row small,.city-picker-card label{font-weight:400}
+.screen.active,body.app-revealed #screen-home.active :is(.home-prayer-card,.home-shortcuts,.verse-card,.hadith-card),.nav-item.active .nav-icon,.home-prayer-card::after{animation:none}
+.bottom-nav{padding:4px 0 calc(6px + env(safe-area-inset-bottom));gap:0;min-height:66px;background:var(--surface)}
+.bottom-nav .nav-item{padding:5px 0;gap:3px;border:none;color:var(--text-muted);background:transparent}
+.bottom-nav .nav-item.active{color:var(--accent)}
+.bottom-nav .nav-item .nav-icon{transition:none;stroke-width:1.7;width:23px;height:23px}
+.bottom-nav .nav-item small{font-size:12px;font-weight:500;line-height:1.55}
+.bottom-nav .active small{font-weight:700}
+.active-line{position:absolute;top:0;left:0;width:20%;transform:translateX(400%);pointer-events:none}
+.active-line:after{content:"";display:block;width:38%;margin:auto;height:3px;background:var(--gold);border-radius:0 0 4px 4px}
+.app-shell{padding-bottom:calc(69px + env(safe-area-inset-bottom))}
+.switcher{display:flex;margin-bottom:14px;padding:3px;gap:2px;background:var(--surface-soft);border:1px solid var(--hairline);border-radius:14px}
+.switcher button{flex:1;border:0;background:none;border-radius:11px;color:var(--text-secondary);min-height:40px;padding:4px 1px;font-size:13px;font-weight:600;line-height:1.55}
+.switcher button[aria-pressed=true]{background:var(--action-bg);color:var(--action-text)}
+#screen-wird [hidden],#screen-library>[hidden]{display:none!important}
+#screen-wird .section-block,#screen-library .section-block{margin-top:0;padding-top:0}
+#chapters .dhikr-search{gap:9px;margin:0 0 12px;min-height:44px;padding-inline:12px}
+#chapters .dhikr-search:focus-within{border-color:var(--accent)}
+#chapters .dhikr-search input{font-size:14px;min-height:42px}
+#chapters .dhikr-search svg,.chapters-head svg{width:18px;height:18px}
+#day-pair{position:relative;display:flex;isolation:isolate;aspect-ratio:3.25;min-height:100px;max-height:146px;overflow:hidden;border-radius:16px}
+#day-pair>svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+#day-pair button{display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;gap:5px;padding:0 0 16px;border:0;background:none;font:700 clamp(19px,5.5vw,23px)/1.45 var(--display);color:#432415}
+#day-pair button+button{color:#fff6da}
+#day-pair button svg{width:24px;height:24px;stroke-width:1.6}
+#day-pair button:active{background:#ffffff19;transform:none}
+.chapters-head,#chapter-pager{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.chapters-head{margin:8px 0 0}
+#chapter-filter,#chapter-total,#chapter-pager button{display:flex;align-items:center;justify-content:center;gap:7px;color:var(--accent);border:none;background:none;padding:0;min-height:44px;font-size:14px;font-weight:700}
+#chapter-total{color:var(--gold);font-size:12px;font-weight:600;white-space:nowrap}
+#chapter-total:disabled{color:var(--text-muted)}
+#chapter-filter{text-align:start}
+#chapter-filter svg{flex-shrink:0}
+.chapter-list{border-top:1px solid var(--hairline);line-height:1.8}
+.chapter-list button{display:grid;width:100%;grid-template-columns:28px 1fr auto 16px;align-items:center;text-align:right;padding:8px 0;min-height:52px;gap:9px;border:none;border-bottom:1px solid var(--hairline);background:none;font-size:14px;font-weight:500;line-height:1.65}
+.chapter-list button:active{background:var(--accent-soft)}
+.chapter-list .chapter-icon{display:grid;place-items:center;color:var(--accent)}
+.chapter-icon svg{height:22px;width:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.chapter-list button>svg{width:16px;color:var(--text-muted)}
+.chapter-list small,#chapter-pager span{color:var(--text-muted);font-size:13px}
+#chapter-pager{margin-top:10px}
+#chapter-pager button{border:1px solid var(--hairline);border-radius:12px;width:52px}
+#chapter-pager button:disabled{opacity:.35}
+#tasbeeh-card .tasbeeh-label,#tasbeeh-card .tasbeeh-subtitle,#dua-list .section-heading{display:none}
+#tasbeeh-card h2{font:700 26px/1.7 var(--display)}
+#library-book>.section-heading,#library-audio>.section-heading{display:none}
+#book-shelf{gap:0}
+#book-shelf .book-shelf-card:has(.edition-cover){padding:16px 0;border:0;border-bottom:1px solid var(--hairline);box-shadow:none;border-radius:0;align-items:center;background:none;grid-template-columns:31% minmax(0,1fr);gap:16px}
+#book-shelf .book-shelf-card:first-child{padding-top:4px}
+.edition-cover{position:relative;display:block;padding:0;border:0;background:transparent;justify-self:center;width:100%;max-width:135px}
+.edition-cover img{display:block;width:100%;height:auto;box-shadow:0 4px 9px #0719152e,1px 1px 0 #9a8a65;border-radius:4px 1px 1px 4px}
+.edition-cover:after{content:"";inset:0;position:absolute;background:linear-gradient(270deg,#0002,transparent 4%,#fff2 5%,transparent 7%)}
+.book-shelf-body{gap:3px}
+.book-shelf-body h3{font:700 21px/1.4 var(--display);text-wrap:balance}
+.book-shelf-body p{font-size:12px;line-height:1.6;font-weight:400;margin:3px 0}
+.book-shelf-author{font-size:12px;line-height:1.55;display:block}
+.book-shelf-actions{gap:14px;margin-top:0}
+.book-shelf-actions .button{background:var(--accent-soft);border:0;color:var(--accent);padding:5px 14px;border-radius:9px;min-height:40px}
+.book-shelf-actions a{font-size:12px;padding-block:8px}
+.location-card{gap:9px 12px;padding:14px}
+.location-mark{color:var(--accent)}
+.location-copy strong{font-size:15px}
+.location-copy small,#fajr-note{font-size:13px;line-height:1.8;font-weight:400}
+.location-actions .button{min-height:42px;font-size:14px;flex:1 1 118px}
+.location-actions .text-button{font-size:13px}
+#fajr-note{color:var(--text-secondary);border-inline-start:3px solid var(--gold);padding-inline-start:10px;margin-bottom:10px}
+#fajr-note:empty{display:none}
+#app-splash{background:radial-gradient(ellipse at 50% 40%,#2b4738 0%,#1f3329 52%,#13211a 100%);transition:opacity .13s ease-out}
+#app-splash.is-exiting{transform:none}
+.opening{text-align:center;color:#fff3ce;width:100%;padding:22px}
+.opening svg{display:block;width:min(60vw,240px);margin:0 auto 16px}
+.opening h1{font:700 44px/1.45 var(--display);margin:0}
+.opening p{color:#e0cf9c;font:700 26px/1.48 var(--display);margin:0}
+@media(prefers-reduced-motion:no-preference){
+  .opening svg{animation:rise-dome .5s cubic-bezier(.17,.74,.25,1) both}
+  .opening h1,.opening p{animation:dawn .31s .035s var(--ease) both}
+  .opening p{animation-delay:.08s;animation-duration:.27s}
+  @keyframes rise-dome{from{opacity:.48;transform:translate3d(0,11px,0) scale(.9)}to{opacity:1;transform:none}}
+  @keyframes dawn{from{opacity:0;transform:translate3d(0,12px,0)}to{opacity:1;transform:none}}
+}
+@media(prefers-reduced-motion:reduce){#app-splash{transition:none}}
+@media(max-width:360px){
+  .brand-copy small{display:none}
+  .switcher button{font-size:12px}
+  #book-shelf .book-shelf-card:has(.edition-cover){gap:12px}
+  .book-shelf-body h3{font-size:19px}
+  .book-shelf-actions{gap:8px}
+  .app-header{padding-inline:14px}
+}
+
+#gps-settings{grid-column:2;justify-self:start;padding:0;min-height:38px;line-height:1.6;font-size:13px}
+#gps-settings[hidden],#location-clear[hidden]{display:none}
+#preview-voices{margin-bottom:0}
+#fajr-note{margin:0}
+#library-audio .video-series-heading{display:grid;grid-template-columns:minmax(0,1fr) 16px;gap:2px 8px;padding:12px 16px}
+#library-audio .video-series-heading::after{grid-column:2;grid-row:1/3;align-self:center;width:8px;height:8px}
+#library-audio .video-series-heading span{grid-column:1;font-weight:400}
+#day-pair button:first-of-type{padding-left:6%}
+#day-pair button:last-of-type{padding-right:6%}
+#day-pair button{font-size:clamp(18px,5.15vw,22px)}
+@media(max-width:345px){#day-pair button{font-size:16px}}
+
+
+/* Original olive and gold palette comes from the app's style sheet. */
+.home-shortcut svg{width:28px;height:28px;color:var(--accent)}
+.home-shortcut:nth-child(even) svg{color:var(--gold)}
+#location-confirm:not([hidden]){display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:var(--accent);grid-column:1/-1}
+#location-confirm svg{width:18px;height:18px;flex-shrink:0}
+#location-confirm[hidden],#save-before-leaving[hidden]{display:none}
+@media(prefers-reduced-motion:no-preference){
+  #location-confirm:not([hidden]){animation:dawn .18s var(--ease)}
+}
+
+/* Reader chrome only. Keep the original manuscript lines and Quran glyphs. */
+#quran-reader-card .mushaf-page-footer{direction:ltr}
+#quran-reader-card .mushaf-page-footer[data-side=right]{justify-content:flex-end}
+#quran-reader-card .mushaf-page-footer[data-side=left]{justify-content:flex-start}
+#quran-reader-card .mushaf-floating-bottom{border-top-color:var(--mushaf-gold-soft);background:var(--mushaf-bg);padding:7px 12px calc(env(safe-area-inset-bottom,0px) + 4px);backdrop-filter:none;box-shadow:0 -6px 22px #08090618;direction:rtl}
+.mushaf-meta-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-inline:5px}
+.mushaf-meta-row>div{display:flex;align-items:center;gap:9px;font-size:12px}
+#mushaf-scrub-name{font:700 20px/1.5 var(--display)}
+#mushaf-juz-label{color:var(--mushaf-ink);opacity:.82}
+#mushaf-progress-pct{font-size:13px;white-space:nowrap;font-weight:600}
+#tafsir-open,.tafsir-bar button,#mushaf-floating-bottom .mushaf-nav-mini{display:flex;align-items:center;justify-content:center;border:0;min-height:42px;min-width:42px;border-radius:13px;cursor:pointer}
+#tafsir-open{gap:6px;background:var(--mushaf-gold-soft);color:var(--mushaf-ink);font-size:13px;font-weight:600;padding:0 12px}
+#tafsir-open svg{width:18px;height:18px;color:var(--mushaf-gold)}
+#mushaf-floating-bottom .mushaf-nav-mini{background:transparent;color:var(--mushaf-ink)}
+#mushaf-floating-bottom .mushaf-nav-mini:active{background:var(--mushaf-gold-soft)}
+#mushaf-floating-bottom .mushaf-scrubber-row{gap:4px;opacity:1}
+#mushaf-page-slider{direction:rtl;flex:1;width:100%;height:44px;min-width:0;margin:0;border:0;padding:0;cursor:pointer;appearance:none;touch-action:pan-y;
+  background:linear-gradient(to left,var(--mushaf-gold) var(--read,0%),var(--mushaf-gold-soft) var(--read,0%)) center/100% 4px no-repeat}
+#mushaf-page-slider::-webkit-slider-thumb{appearance:none;width:18px;height:18px;border-radius:50%;background:var(--mushaf-gold);border:3px solid var(--mushaf-bg);box-shadow:0 0 0 1.5px var(--mushaf-gold),0 0 0 6px var(--mushaf-gold-soft)}
+#mushaf-page-slider:active::-webkit-slider-thumb{transform:scale(1.12)}
+@media(max-width:359px){#mushaf-scrub-name{font-size:17px}.mushaf-meta-row>div{flex-direction:column;gap:0;align-items:start;line-height:1.25}#tafsir-open{padding-inline:8px}}
+#mushaf-ayah-backdrop .mushaf-ayah-sheet{grid-template-rows:auto auto auto minmax(0,1fr);max-height:86vh;max-height:86dvh;overflow:hidden;gap:6px;color:var(--text);background:var(--surface)}
+.tafsir-bar{display:flex;align-items:center;justify-content:space-between;padding:4px 0;border-block:1px solid var(--hairline)}
+.tafsir-bar strong{font:700 22px/1.6 var(--display);color:var(--gold)}
+.tafsir-bar button{color:var(--accent);background:var(--accent-soft)}
+.tafsir-bar button:disabled{opacity:.35}
+#verse-scroll{overflow-y:auto;overscroll-behavior:contain;padding-top:5px;min-height:0}
+#verse-scroll .mushaf-ayah-preview{max-height:none;overflow:visible;margin:0;background:var(--surface-soft);padding:10px 14px}
+#tafsir-content{font-size:16px;font-weight:400;line-height:2.05;user-select:text;-webkit-user-select:text;margin:12px 4px 8px;white-space:pre-wrap}
+#tafsir-credit{display:block;color:var(--text-muted);font-size:11px;padding:0 4px 14px}
+#verse-scroll .mushaf-ayah-actions,#verse-scroll .mushaf-note-form{padding-inline:0;border-top:1px solid var(--hairline);padding-top:14px}
+#verse-scroll .button{font-size:12px;padding:6px;min-height:44px}
+#verse-scroll .mushaf-note-form label{font-size:14px}
+
+
+/* A single opaque toolbar hides the page heading while the controls are open. */
+#quran-reader-card .mushaf-floating-top{background:var(--mushaf-bg);padding:env(safe-area-inset-top,0px) 12px 1px;border-bottom:1px solid var(--mushaf-gold-soft)}
+#quran-reader-card .mushaf-fab-btn{width:44px;height:44px;border:none;backdrop-filter:none}
+#quran-reader-card .mushaf-fab-btn:not([aria-pressed=true]){background:none}
+#quran-reader-card .mushaf-floating-top>div{gap:3px}
+#quran-reader-card .mushaf-fab-btn:active{background:var(--mushaf-gold-soft)}
+#quran-reader-card .mushaf-floating-bottom{max-width:100%;margin:auto}
+#quran-reader-card .mushaf-floating-bottom>div{max-width:680px;margin-inline:auto}
+
+
+/* Limit movement to the control and a single low-resolution wash of light. */
+#theme-toggle,#theme-toggle-profile,#quran-theme-toggle,.quran-ayah,#mushaf-bookmark-btn{touch-action:manipulation}
+#mushaf-stage .quran-ayah{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#light-wave{position:fixed;inset:0;z-index:12000;pointer-events:none;overflow:hidden}
+#light-wave::before,#light-wave::after{content:"";position:absolute;opacity:0}
+#light-wave::before{inset:0;background:#161513}
+html[data-theme=dark] #light-wave::before{background:#f7f4ee}
+#light-wave::after{left:var(--ray-x);top:var(--ray-y);width:164px;height:164px;
+  margin:-82px 0 0 -82px;
+  background:radial-gradient(closest-side,#ffeec86b 0%,#ffdb8b59 52%,#efc46e30 75%,transparent 100%)}
+html[data-theme=dark] #light-wave::after{background:radial-gradient(closest-side,#b8ddda47 0%,#7ab5a23b 50%,#629c8726 76%,transparent 100%)}
+@media(prefers-reduced-motion:no-preference){
+  #light-wave::before{animation:shade-change .205s cubic-bezier(.3,.12,.28,1) both}
+  #light-wave::after{animation:horizon .36s cubic-bezier(.16,.54,.35,1) both}
+  @keyframes shade-change{from{opacity:.65}to{opacity:0}}
+  body,.home-shortcut,.bottom-nav .nav-item,.app-header .icon-button{transition:none}
+  @keyframes horizon{
+    0%{transform:scale(.28);opacity:.9}
+    40%{opacity:.68}
+    100%{transform:scale(5.2);opacity:0}
+  }
+}
+#journal-prayer-list .prayer-chip{font-size:clamp(11px,3.25vw,15px);gap:6px;min-height:65px}
+#journal-prayer-list .prayer-chip>span:first-child{width:19px;height:19px;border-radius:50%}
+#journal-prayer-list .prayer-chip.done>span:first-child{background:var(--accent);color:var(--surface);border-color:transparent}
+#screen-journal .profile-stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#screen-journal .profile-stats article{padding:12px 7px;text-align:center;align-items:center}
+#screen-journal .profile-stats small{font-size:10px}
+#prayer-response[hidden]{display:none}
+#prayer-response{display:flex;justify-content:center;align-items:center;gap:12px;color:var(--accent);font:700 21px/1.8 var(--display);margin-top:11px}
+#prayer-response.complete{color:var(--text);font-size:24px}
+#prayer-response svg{color:var(--gold);width:18%;max-width:52px;flex-shrink:1}
+#prayer-response svg:first-child{transform:scaleX(-1)}
+@media(prefers-reduced-motion:no-preference){
+ #prayer-response:not([hidden]) span{animation:response-in .19s ease-out both}
+ @keyframes response-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+}
+#quran-reader-card{--illumination:#d7b776;--lapis:#1c2e40;--panel:#22313b;--calligraphy:#fff0cb}
+#quran-reader-card:is([data-mushaf-theme=ivory],[data-mushaf-theme=light]){
+  --illumination:#dcb972;--lapis:#283d50;--panel:#fcf3dc;--calligraphy:#172d3f
+}
+#quran-reader-card .mushaf-surah-banner{
+  position:relative;border:none!important;border-radius:0!important;background:none!important;
+  color:var(--illumination)!important;display:flex;align-items:center;justify-content:center;
+  padding:0!important;height:clamp(39px,11.65vw,56px);min-height:0;
+  margin:3px 0!important;box-shadow:none;overflow:hidden;isolation:isolate
+}
+#quran-reader-card .mushaf-surah-banner::before{content:none!important;display:none!important}
+.mushaf-surah-banner :is(.nameplate,.seal,.surah-name){position:absolute;display:flex;align-items:center;justify-content:center}
+.mushaf-surah-banner .nameplate{inset:0;width:100%;height:100%;pointer-events:none}
+.nameplate .inlay{fill:var(--lapis)}
+.nameplate .cartouche{fill:var(--panel)}
+.mushaf-surah-banner .seal{width:11%;height:100%;color:#fff4d5;flex-direction:column;font:400 clamp(11px,3.35vw,16px)/1.02 "Uthmanic Hafs",serif}
+.mushaf-surah-banner .seal b{font:600 clamp(9px,2.65vw,13px)/1.2 "Noto Sans Arabic",sans-serif;color:#ffda89}
+.mushaf-surah-banner .order{right:12.5%}
+.mushaf-surah-banner .verses{left:12.5%}
+.mushaf-surah-banner .surah-name{left:31%;width:38%;height:100%}
+#quran-reader-card .qcf-surah-title{font-size:clamp(23px,7.2vw,35px);padding:0;transform:none;color:var(--calligraphy)}
+#quran-reader-card .mushaf-surah-title{font-size:clamp(16px,4.6vw,24px);padding:0;color:var(--calligraphy)}
+#quran-reader-card .mushaf-qcf-line.is-basmala,#quran-reader-card .mushaf-bismillah{height:clamp(27px,8.2vw,40px);flex-shrink:0;display:flex;align-items:center;justify-content:center;overflow:visible}
+#quran-reader-card .print-basmala{font:700 clamp(17px,5.44vw,26px)/1 Amiri,"Noto Sans Arabic",serif;letter-spacing:0;direction:rtl;transform:scaleY(1.04);color:var(--mushaf-ink)}
+#quran-reader-card .mushaf-fab-btn[aria-pressed=true] svg{fill:var(--mushaf-bg);stroke:var(--mushaf-bg)}
+#quran-reader-card .quran-ayah.is-focused{background:var(--mushaf-gold-soft)}
+#quran-reader-card .mushaf-page-header,#quran-reader-card .mushaf-page-footer{cursor:pointer}
+#quran-reader-card .quran-ayah:active{background:var(--mushaf-gold-soft)}
+#verse-choice{display:none}
+#mushaf-ayah-backdrop .choosing{grid-template-rows:auto auto minmax(0,1fr);max-height:74dvh}
+#mushaf-ayah-backdrop .choosing :is(.tafsir-bar,#verse-scroll){display:none}
+.choosing #verse-choice{display:block;min-height:0;overflow-y:auto;padding:0 1px 6px;overscroll-behavior:contain}
+#verse-choice h4{color:var(--gold);font:700 21px/1.6 var(--display);margin:7px 0}
+#verse-choice>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(43px,1fr));gap:7px}
+#verse-choice button{background:var(--accent-soft);color:var(--accent);border:0;border-radius:12px;min-height:46px;font-weight:600;cursor:pointer}
+#verse-choice button:active{color:var(--action-text);background:var(--action-bg)}
+#mushaf-ayah-bookmark[aria-pressed=true]{background:var(--gold-soft);color:var(--gold);border:1px solid var(--gold)}
+
+.mushaf-page-header::after{content:"";order:1;width:7px;height:7px;border-left:1.6px solid;border-bottom:1.6px solid;transform:rotate(-45deg);opacity:.7}
+.mushaf-page-header>span:last-child{order:2}
+#hide-mushaf-tools{color:var(--mushaf-ink);opacity:.85}
+@media(max-width:339px){#quran-reader-card .mushaf-page-header{font-size:12px}}
+
+#mushaf-ayah-backdrop:is([data-paper=ivory],[data-paper=light]){
+  color-scheme:light;--surface:#fff;--surface-soft:#f3f4ee;--text:#221e18;--text-secondary:#564f46;--text-muted:#696056;
+  --accent:#245c4b;--accent-soft:#e1ece2;--gold:#815c26;--gold-soft:#f1e9d3;--action-bg:#265848;--action-text:#fff;
+  --hairline:#34251320;--hairline-strong:#34251340
+}
+#mushaf-ayah-backdrop[data-paper=ivory]{--surface:#faf4e6;--surface-soft:#f1e9d8;}
+#mushaf-ayah-backdrop[data-paper=dark]{
+  color-scheme:dark;--surface:#1a2127;--surface-soft:#242f35;--text:#f8f4ec;--text-secondary:#ddd8cb;--text-muted:#b8b5aa;
+  --accent:#a1d2be;--accent-soft:#253c36;--gold:#e5c282;--gold-soft:#382e25;--action-bg:#abdac4;--action-text:#10251b;
+  --hairline:#ebe7d320;--hairline-strong:#ebe7d340
+}

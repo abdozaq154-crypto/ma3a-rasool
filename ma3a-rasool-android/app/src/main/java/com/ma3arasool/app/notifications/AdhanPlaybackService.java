@@ -42,6 +42,13 @@ import java.util.concurrent.atomic.AtomicReference;
  * - Safeguards against muted (0) stream volume at start without ever fighting manual hardware volume changes.
  */
 public class AdhanPlaybackService extends Service {
+    // Same process as HomePreview. Keep the banner off for the service lifetime.
+    private static volatile boolean activeForPreview;
+    public static boolean isActiveForPreview() { return activeForPreview; }
+    @Override public void onCreate() {
+        super.onCreate();
+        activeForPreview = true;
+    }
     public static final String ACTION_PLAY_ADHAN = "com.ma3arasool.app.action.PLAY_ADHAN";
     public static final String ACTION_PLAY_IQAMA = "com.ma3arasool.app.action.PLAY_IQAMA";
     public static final String ACTION_STOP_ADHAN = "com.ma3arasool.app.action.STOP_ADHAN";
@@ -315,6 +322,10 @@ public class AdhanPlaybackService extends Service {
                 : NotificationHelper.sanitizeAdhanAssetPath(
                         state.optString("adhanAssetPath", NotificationHelper.DEFAULT_ADHAN_ASSET));
 
+        AdhanSelection selected = AdhanSelection.forAlarm(getPackageName(), isIqama, label, assetPath, adhanTitle);
+        assetPath = selected.path;
+        adhanTitle = selected.title;
+
         currentLabel = label;
         currentAdhanTitle = adhanTitle;
         currentIsIqama = isIqama;
@@ -582,7 +593,7 @@ public class AdhanPlaybackService extends Service {
                 mediaPlayer = mp;
                 mp.start();
             }
-            int endLimit = AdhanAudioHelper.getEndLimitMs(assetPath);
+            int endLimit = AdhanAudioHelper.getEndLimitMs(this, assetPath);
             long stopAfterMs = (endLimit > offsetMs)
                     ? Math.min(MAX_PLAYBACK_MS, endLimit - offsetMs)
                     : MAX_PLAYBACK_MS;
@@ -665,6 +676,7 @@ public class AdhanPlaybackService extends Service {
     public void onDestroy() {
         releasePlayer();
         playbackExecutor.shutdownNow();
+        activeForPreview = false;
         super.onDestroy();
     }
 

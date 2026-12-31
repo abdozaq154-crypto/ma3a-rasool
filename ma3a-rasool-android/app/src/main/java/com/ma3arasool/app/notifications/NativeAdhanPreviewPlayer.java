@@ -276,7 +276,7 @@ public final class NativeAdhanPreviewPlayer {
                 return false;
             }
             int rawDur = Math.max(0, mp.getDuration());
-            int endLim = AdhanAudioHelper.getEndLimitMs(path);
+            int endLim = AdhanAudioHelper.getEndLimitMs(appContext, path);
             int dur = (endLim > 0 && rawDur > endLim) ? endLim : rawDur;
             int cueMs = Math.min(AdhanAudioHelper.getStartOffsetMs(path), Math.max(0, dur - 500));
             if (cueMs > 0) {

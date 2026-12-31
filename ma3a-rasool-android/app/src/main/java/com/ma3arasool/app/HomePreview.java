@@ -1,7 +1,6 @@
 package com.ma3arasool.app;
 
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.Application;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -78,7 +77,7 @@ public final class HomePreview extends Application implements Application.Activi
                 ||!document.body.classList.contains('app-revealed')
                 ||document.body.classList.contains('is-mushaf-reading')
                 ||document.fullscreenElement)return 0;
-              if([...document.querySelectorAll('dialog[open],[aria-modal="true"],.picker-sheet-backdrop,.mushaf-drawer-backdrop,.ws-color-backdrop,.app-splash,.home-hadith-archive[open]')].some(on))return 0;
+              if([...document.querySelectorAll('dialog[open],[aria-modal="true"],.picker-sheet-backdrop,.mushaf-drawer-backdrop,.ws-color-backdrop,.app-splash,.home-hadith-archive[open],#book-viewer-wrap:not([hidden])')].some(on))return 0;
               const n=nav.getBoundingClientRect();
               if(n.bottom<innerHeight-2)return 0;
               const hit=document.elementFromPoint(innerWidth/2,n.top+n.height/2);
@@ -97,8 +96,8 @@ public final class HomePreview extends Application implements Application.Activi
         AdView banner;
         AdSize size;
         int sizeWidth, lastBg;
-        boolean stopped, paused, eligible, shown, loaded, loading, adhan;
-        long retryAt, nextAdhanCheck;
+        boolean stopped, paused, eligible, shown, loaded, loading;
+        long retryAt;
 
         Strip(Activity a, FrameLayout root, WebView web, String adUnitId) {
             this.a = a; this.root = root; this.web = web; this.adUnitId = adUnitId;
@@ -142,16 +141,7 @@ public final class HomePreview extends Application implements Application.Activi
             if (contentWidth() < dp(320) || h < dp(520)) return false;
             WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(root);
             if (insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())) return false;
-            long now = SystemClock.elapsedRealtime();
-            if (now >= nextAdhanCheck) {
-                nextAdhanCheck = now + 500; adhan = false;
-                ActivityManager am = a.getSystemService(ActivityManager.class);
-                if (am != null) {
-                    for (ActivityManager.RunningServiceInfo s : am.getRunningServices(Integer.MAX_VALUE))
-                        if (AdhanPlaybackService.class.getName().equals(s.service.getClassName())) adhan = true;
-                }
-            }
-            return !adhan;
+            return !AdhanPlaybackService.isActiveForPreview();
         }
 
         public void run() {

@@ -1,51 +1,33 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:gravity="center_vertical"
-    android:layoutDirection="rtl"
-    android:orientation="horizontal">
+    android:layout_height="46dp"
+    android:layoutDirection="rtl">
+
+    <ImageView
+        android:id="@+id/notif_prayer_scene"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY" />
 
     <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:orientation="vertical">
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingHorizontal="34dp"
+        android:paddingTop="1dp">
 
         <TextView
             android:id="@+id/notif_prayer_title"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="الظهر · ١١:٤١ ص"
-            android:textColor="@color/notif_clock_title"
-            android:textSize="15sp"
+            style="@style/QaClockCell"
+            android:layout_height="19dp"
+            android:autoSizeMaxTextSize="13sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/notif_prayer_sub"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="الصلاة القادمة"
-            android:textColor="@color/notif_clock_sub"
-            android:textSize="12sp" />
+        <Chronometer
+            android:id="@+id/notif_chronometer"
+            style="@style/QaClockCell.Counter"
+            android:layout_height="24dp"
+            android:autoSizeMaxTextSize="19sp" />
     </LinearLayout>
-
-    <Chronometer
-        android:id="@+id/notif_chronometer"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
-        android:background="@drawable/notif_clock_pill"
-        android:fontFamily="sans-serif-medium"
-        android:gravity="center"
-        android:paddingStart="12dp"
-        android:paddingTop="4dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="4dp"
-        android:textColor="#FFFFFFFF"
-        android:textSize="18sp"
-        android:textStyle="bold" />
-</LinearLayout>
+</FrameLayout>

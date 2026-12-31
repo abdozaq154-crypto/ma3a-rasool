@@ -165,7 +165,7 @@ public final class AdhanPcmPlayer {
                     : 2;
             long durUs = format.containsKey(MediaFormat.KEY_DURATION) ? format.getLong(MediaFormat.KEY_DURATION) : 0L;
             int rawDurMs = (int) Math.max(0L, durUs / 1000L);
-            endLimitMs = AdhanAudioHelper.getEndLimitMs(assetPath);
+            endLimitMs = AdhanAudioHelper.getEndLimitMs(appContext, assetPath);
             durationMs = (endLimitMs > 0 && rawDurMs > endLimitMs) ? endLimitMs : rawDurMs;
 
             codec = MediaCodec.createDecoderByType(mime);

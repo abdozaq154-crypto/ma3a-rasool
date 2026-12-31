@@ -1,0 +1,7 @@
+<resources>
+    <color name="qa_glass_top">#8556694A</color>
+    <color name="qa_glass_center">#7D354D38</color>
+    <color name="qa_glass_bottom">#94132F24</color>
+    <color name="qa_glass_inlay">#72E0C17C</color>
+    <color name="qa_glass_gold">#D9B870</color>
+</resources>
